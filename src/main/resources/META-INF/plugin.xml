@@ -1,0 +1,25 @@
+<idea-plugin>
+    <id>io.github.agentbrowser</id>
+    <name>Agent Browser</name>
+    <vendor>agent-browser</vendor>
+    <description><![CDATA[
+    An embedded Chromium (JCEF) browser tool window that coding agents such as Claude Code can drive
+    through the IDE's built-in MCP server: navigate, read the page, click, type, run JavaScript,
+    take screenshots, and read console and network activity, to verify front-end work.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.jcef</depends>
+    <depends>com.intellij.mcpServer</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="Agent Browser"
+                    anchor="right"
+                    icon="AllIcons.General.Web"
+                    factoryClass="io.github.agentbrowser.ui.AgentBrowserToolWindowFactory"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="com.intellij.mcpServer">
+        <mcpToolset implementation="io.github.agentbrowser.mcp.BrowserToolset"/>
+    </extensions>
+</idea-plugin>

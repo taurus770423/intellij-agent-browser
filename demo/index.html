@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Agent Browser Demo</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; color: #222; }
+    .card { border: 1px solid #ccc; border-radius: 8px; padding: 1rem; max-width: 420px; }
+    #result { margin-top: 1rem; color: seagreen; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+<header><h1>Agent Browser Demo</h1></header>
+<main>
+  <p>A small page for trying the Agent Browser tools.</p>
+  <form class="card" id="form">
+    <label for="name">Name</label>
+    <input id="name" placeholder="Your name">
+    <label for="color">Favourite colour</label>
+    <select id="color">
+      <option value="red">Red</option>
+      <option value="green">Green</option>
+      <option value="blue">Blue</option>
+    </select>
+    <label><input type="checkbox" id="agree"> I agree</label>
+    <button type="submit">Say hello</button>
+  </form>
+  <p id="result" class="hidden"></p>
+  <button id="boom" type="button">Throw an error</button>
+  <button id="fetch" type="button">Load missing resource</button>
+</main>
+<script>
+  console.log('demo page loaded');
+  document.getElementById('form').addEventListener('submit', e => {
+    e.preventDefault();
+    const name = document.getElementById('name').value || 'stranger';
+    const color = document.getElementById('color').value;
+    const agree = document.getElementById('agree').checked;
+    const result = document.getElementById('result');
+    result.textContent = `Hello, ${name}! You like ${color}${agree ? ' and you agreed' : ''}.`;
+    result.classList.remove('hidden');
+    console.info('submitted', {name, color, agree});
+  });
+  document.getElementById('boom').addEventListener('click', () => {
+    setTimeout(() => { throw new Error('Demo error from the page'); });
+  });
+  document.getElementById('fetch').addEventListener('click', () => {
+    fetch('https://example.invalid/missing.json').catch(err => console.warn('fetch failed:', err.message));
+  });
+</script>
+</body>
+</html>

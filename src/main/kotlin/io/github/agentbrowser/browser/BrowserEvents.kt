@@ -1,0 +1,145 @@
+package io.github.agentbrowser.browser
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+
+/** Collects console and network activity from CDP events into bounded buffers. */
+class BrowserEvents {
+
+    data class ConsoleEntry(val level: String, val text: String, val location: String?)
+
+    data class NetworkEntry(
+        val method: String,
+        val url: String,
+        val resourceType: String?,
+        var status: Int? = null,
+        var mimeType: String? = null,
+        var failure: String? = null,
+    )
+
+    private val lock = Any()
+    private val console = ArrayDeque<ConsoleEntry>()
+    private val network = LinkedHashMap<String, NetworkEntry>()
+
+    fun onEvent(method: String, params: JsonObject) {
+        when (method) {
+            "Runtime.consoleAPICalled" -> {
+                val type = params.str("type") ?: "log"
+                val args = (params["args"] as? JsonArray).orEmpty().joinToString(" ") { formatRemoteObject(it) }
+                val frame = ((params["stackTrace"] as? JsonObject)?.get("callFrames") as? JsonArray)
+                    ?.firstOrNull() as? JsonObject
+                addConsole(ConsoleEntry(normalizeLevel(type), args, frame?.location()))
+            }
+            "Runtime.exceptionThrown" -> {
+                val details = params["exceptionDetails"] as? JsonObject ?: return
+                val exception = details["exception"] as? JsonObject
+                val text = exception?.str("description") ?: details.str("text") ?: "Uncaught exception"
+                addConsole(ConsoleEntry("error", text, details.location()))
+            }
+            "Log.entryAdded" -> {
+                val entry = params["entry"] as? JsonObject ?: return
+                val text = entry.str("text") ?: return
+                addConsole(ConsoleEntry(normalizeLevel(entry.str("level") ?: "info"), text, entry.location()))
+            }
+            "Network.requestWillBeSent" -> {
+                val id = params.str("requestId") ?: return
+                val request = params["request"] as? JsonObject ?: return
+                val url = request.str("url") ?: return
+                if (url.startsWith("data:")) return
+                synchronized(lock) {
+                    network[id] = NetworkEntry(request.str("method") ?: "GET", url, params.str("type"))
+                    while (network.size > MAX_NETWORK) network.remove(network.keys.first())
+                }
+            }
+            "Network.responseReceived" -> {
+                val id = params.str("requestId") ?: return
+                val response = params["response"] as? JsonObject ?: return
+                synchronized(lock) {
+                    network[id]?.apply {
+                        status = response["status"]?.jsonPrimitive?.intOrNull
+                        mimeType = response.str("mimeType")
+                    }
+                }
+            }
+            "Network.loadingFailed" -> {
+                val id = params.str("requestId") ?: return
+                synchronized(lock) {
+                    network[id]?.failure = params.str("errorText") ?: "failed"
+                }
+            }
+            "Page.frameNavigated" -> {
+                val frame = params["frame"] as? JsonObject ?: return
+                if (frame["parentId"] == null) {
+                    addConsole(ConsoleEntry("info", "--- navigated to ${frame.str("url")} ---", null))
+                }
+            }
+        }
+    }
+
+    fun consoleEntries(): List<ConsoleEntry> = synchronized(lock) { console.toList() }
+
+    fun networkEntries(): List<NetworkEntry> = synchronized(lock) { network.values.map { it.copy() } }
+
+    fun clearConsole() = synchronized(lock) { console.clear() }
+
+    fun clearNetwork() = synchronized(lock) { network.clear() }
+
+    private fun addConsole(entry: ConsoleEntry) = synchronized(lock) {
+        console.addLast(entry)
+        while (console.size > MAX_CONSOLE) console.removeFirst()
+    }
+
+    private fun normalizeLevel(type: String) = when (type) {
+        "warning", "warn" -> "warning"
+        "error", "assert" -> "error"
+        "debug", "verbose" -> "debug"
+        "info" -> "info"
+        else -> "log"
+    }
+
+    private fun formatRemoteObject(element: JsonElement): String {
+        val obj = element as? JsonObject ?: return element.toString()
+        val value = obj["value"]
+        return when {
+            value is JsonPrimitive && value.isString -> value.content
+            value != null && value !is JsonNull -> value.toString()
+            obj.str("unserializableValue") != null -> obj.str("unserializableValue")!!
+            obj["preview"] is JsonObject -> formatPreview(obj["preview"] as JsonObject)
+            obj.str("description") != null -> obj.str("description")!!
+            obj.str("subtype") == "null" -> "null"
+            else -> obj.str("type") ?: "?"
+        }
+    }
+
+    /** Formats a CDP ObjectPreview, e.g. {name: "a", n: 1} or [1, 2, 3]. */
+    private fun formatPreview(preview: JsonObject): String {
+        val isArray = preview.str("subtype") == "array"
+        val props = (preview["properties"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.map { p ->
+            val raw = p.str("value") ?: p.str("type") ?: "?"
+            val value = if (p.str("type") == "string") "\"$raw\"" else raw
+            if (isArray) value else "${p.str("name")}: $value"
+        }
+        val more = if (preview["overflow"]?.jsonPrimitive?.contentOrNull == "true") ", …" else ""
+        val body = props.joinToString(", ") + more
+        return if (isArray) "[$body]" else (preview.str("description")?.takeIf { it != "Object" }?.plus(" ") ?: "") + "{$body}"
+    }
+
+    private fun JsonObject.location(): String? {
+        val url = str("url")?.takeIf { it.isNotEmpty() } ?: return null
+        val line = this["lineNumber"]?.jsonPrimitive?.intOrNull
+        return if (line != null) "$url:${line + 1}" else url
+    }
+
+    companion object {
+        private const val MAX_CONSOLE = 1000
+        private const val MAX_NETWORK = 500
+    }
+}
+
+internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
