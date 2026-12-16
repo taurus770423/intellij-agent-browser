@@ -27,6 +27,10 @@ class BrowserEvents {
     private val console = ArrayDeque<ConsoleEntry>()
     private val network = LinkedHashMap<String, NetworkEntry>()
 
+    /** Requests that have started but not finished or failed, by request id, with their URL. */
+    private val inFlight = LinkedHashMap<String, String>()
+    private var lastNetworkActivity = System.currentTimeMillis()
+
     fun onEvent(method: String, params: JsonObject) {
         when (method) {
             "Runtime.consoleAPICalled" -> {
@@ -55,6 +59,8 @@ class BrowserEvents {
                 synchronized(lock) {
                     network[id] = NetworkEntry(request.str("method") ?: "GET", url, params.str("type"))
                     while (network.size > MAX_NETWORK) network.remove(network.keys.first())
+                    inFlight[id] = url
+                    lastNetworkActivity = System.currentTimeMillis()
                 }
             }
             "Network.responseReceived" -> {
@@ -71,7 +77,12 @@ class BrowserEvents {
                 val id = params.str("requestId") ?: return
                 synchronized(lock) {
                     network[id]?.failure = params.str("errorText") ?: "failed"
+                    finished(id)
                 }
+            }
+            "Network.loadingFinished" -> {
+                val id = params.str("requestId") ?: return
+                synchronized(lock) { finished(id) }
             }
             "Page.frameNavigated" -> {
                 val frame = params["frame"] as? JsonObject ?: return
@@ -88,7 +99,23 @@ class BrowserEvents {
 
     fun clearConsole() = synchronized(lock) { console.clear() }
 
-    fun clearNetwork() = synchronized(lock) { network.clear() }
+    fun clearNetwork() = synchronized(lock) {
+        network.clear()
+        inFlight.clear()
+        lastNetworkActivity = System.currentTimeMillis()
+    }
+
+    /** URLs of requests still in flight. */
+    fun pendingRequests(): List<String> = synchronized(lock) { inFlight.values.toList() }
+
+    /** How long there has been no request in flight, in milliseconds (0 while any request is pending). */
+    fun networkIdleMillis(): Long = synchronized(lock) {
+        if (inFlight.isEmpty()) System.currentTimeMillis() - lastNetworkActivity else 0
+    }
+
+    private fun finished(id: String) {
+        if (inFlight.remove(id) != null) lastNetworkActivity = System.currentTimeMillis()
+    }
 
     private fun addConsole(entry: ConsoleEntry) = synchronized(lock) {
         console.addLast(entry)

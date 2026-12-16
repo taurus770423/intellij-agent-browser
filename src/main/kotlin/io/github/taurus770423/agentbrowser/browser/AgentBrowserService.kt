@@ -10,6 +10,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.jcef.JBCefApp
 import com.intellij.ui.jcef.JBCefBrowser
+import io.github.taurus770423.agentbrowser.settings.AgentBrowserSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -48,6 +49,14 @@ class AgentBrowserService(private val project: Project) : Disposable {
     /** Emulated viewport set by [resize]; null means the page fills the tool window. */
     @Volatile
     private var viewport: Viewport? = null
+
+    /** CSS media the agent set with [emulateMedia]; null means none (the settings' default scheme still applies). */
+    @Volatile
+    private var media: MediaEmulation? = null
+
+    /** The settings' default color scheme last applied to the session, to notice when the user changes it. */
+    @Volatile
+    private var appliedDefaultScheme: String? = null
     private val sessionMutex = Mutex()
     private val statusListeners = CopyOnWriteArrayList<(String) -> Unit>()
 
@@ -80,7 +89,12 @@ class AgentBrowserService(private val project: Project) : Disposable {
             ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.show()
             browser()
         }
-        session?.let { if (!it.isClosed) return it }
+        session?.let {
+            if (!it.isClosed) {
+                if (appliedDefaultScheme != settingsScheme()) applyMedia(it)
+                return it
+            }
+        }
 
         var lastError: Throwable? = null
         repeat(30) {
@@ -93,7 +107,14 @@ class AgentBrowserService(private val project: Project) : Disposable {
                     for (domain in listOf("Page", "Runtime", "Network", "Log")) {
                         candidate.call("$domain.enable")
                     }
+                    // Answer alert/confirm/prompt in the page itself: JCEF's dialog handler is not called when
+                    // the browser runs out of process, and the dialogs must never block the agent.
+                    candidate.call("Page.addScriptToEvaluateOnNewDocument", buildJsonObject {
+                        put("source", PageScripts.DIALOGS)
+                    })
+                    candidate.call("Runtime.evaluate", buildJsonObject { put("expression", PageScripts.DIALOGS) })
                     viewport?.let { applyViewport(candidate, it) }
+                    applyMedia(candidate)
                     session = candidate
                     return candidate
                 }
@@ -212,6 +233,131 @@ class AgentBrowserService(private val project: Project) : Disposable {
             "devicePixelRatio=${m["dpr"]?.jsonPrimitive?.contentOrNull}." + notes
     }
 
+    suspend fun hover(ref: String): String {
+        status("hover $ref")
+        val point = evaluateValue(PageScripts.point(ref), briefErrors = true) as? JsonObject
+            ?: throw CdpException("Could not locate $ref")
+        val x = point["x"]!!.jsonPrimitive.doubleOrNull ?: 0.0
+        val y = point["y"]!!.jsonPrimitive.doubleOrNull ?: 0.0
+        session().call("Input.dispatchMouseEvent", mouse("mouseMoved", x, y, 0, 0))
+        delay(300) // let CSS transitions and hover handlers (menus, tooltips) run
+        return buildString {
+            append("Hovering over ").append(point.str("target")).append(" [ref=").append(ref).append(']')
+            append("\nThe pointer stays there until another click or hover. Take a snapshot or screenshot to check the hover state.")
+            point.str("covered")?.let { append("\nWarning: the element was covered by ").append(it).append(" at its center.") }
+        }
+    }
+
+    /** Sets how the next alert, confirm or prompt in the current page is answered. */
+    suspend fun handleNextDialog(accept: Boolean, promptText: String?): String {
+        val response = buildJsonObject {
+            put("accept", accept)
+            promptText?.let { put("text", it) }
+        }
+        evaluateValue("window.__agentBrowserNextDialog = $response, true", briefErrors = true)
+        return "The next dialog in this page will be ${if (accept) "accepted" else "dismissed"}" +
+            (promptText?.let { " with prompt text \"$it\"" } ?: "") + ". Now trigger it (e.g. with browser_click).\n" +
+            recentDialogsText()
+    }
+
+    /**
+     * Emulates CSS media features. Each argument left null keeps its current value; [reset] clears everything.
+     */
+    suspend fun emulateMedia(colorScheme: String?, reducedMotion: String?, mediaType: String?, reset: Boolean): String {
+        val s = session()
+        if (reset) {
+            status("media: reset")
+            media = null
+            applyMedia(s)
+            return "Media emulation cleared; color scheme: ${colorSchemeText()}.\n" + measuredMedia()
+        }
+        fun pick(name: String, value: String?, allowed: Set<String>): String? {
+            val v = value?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+            if (v !in allowed) throw CdpException("Invalid $name \"$value\". Use one of: ${allowed.joinToString()}.")
+            return v
+        }
+        val current = media ?: MediaEmulation(null, null, null)
+        val target = MediaEmulation(
+            colorScheme = pick("colorScheme", colorScheme, setOf("light", "dark")) ?: current.colorScheme,
+            reducedMotion = pick("reducedMotion", reducedMotion, setOf("reduce", "no-preference")) ?: current.reducedMotion,
+            mediaType = pick("media", mediaType, setOf("screen", "print")) ?: current.mediaType,
+        )
+        if (target == MediaEmulation(null, null, null)) {
+            throw CdpException("Give colorScheme (light, dark), reducedMotion (reduce, no-preference), media (screen, print), or reset.")
+        }
+        status("media ${target.describe()}")
+        media = target
+        applyMedia(s)
+        delay(150)
+        return "Emulating ${target.describe()}.\n" + measuredMedia()
+    }
+
+    /** The settings' default scheme, or null to follow the system. */
+    private fun settingsScheme(): String? =
+        AgentBrowserSettings.getInstance().defaultColorScheme.takeIf { it != AgentBrowserSettings.SYSTEM }
+
+    /** Applies the agent's media emulation on top of the settings' default color scheme. */
+    private suspend fun applyMedia(s: CdpSession) {
+        val m = media
+        val default = settingsScheme()
+        val scheme = m?.colorScheme ?: default
+        s.call("Emulation.setEmulatedMedia", buildJsonObject {
+            put("media", m?.mediaType ?: "")
+            put("features", kotlinx.serialization.json.buildJsonArray {
+                scheme?.let { add(buildJsonObject { put("name", "prefers-color-scheme"); put("value", it) }) }
+                m?.reducedMotion?.let { add(buildJsonObject { put("name", "prefers-reduced-motion"); put("value", it) }) }
+            })
+        })
+        appliedDefaultScheme = default
+    }
+
+    private fun colorSchemeText(): String = media?.colorScheme?.let { "$it (set by browser_emulate_media)" }
+        ?: settingsScheme()?.let { "$it (Settings default)" }
+        ?: "follows the system (Settings)"
+
+    private suspend fun measuredMedia(): String {
+        val m = evaluateValue(
+            "({dark: matchMedia('(prefers-color-scheme: dark)').matches, " +
+                "reduce: matchMedia('(prefers-reduced-motion: reduce)').matches, " +
+                "print: matchMedia('print').matches})"
+        ) as? JsonObject ?: return ""
+        fun b(k: String) = m[k]?.jsonPrimitive?.contentOrNull
+        return "Page reports matchMedia: prefers-color-scheme: dark=${b("dark")}, " +
+            "prefers-reduced-motion: reduce=${b("reduce")}, print=${b("print")}."
+    }
+
+    /** Plugin version, settings and the browser's current state, without opening the browser. */
+    suspend fun statusReport(): String = buildString {
+        val version = com.intellij.ide.plugins.PluginManager.getPluginByClass(AgentBrowserService::class.java)?.version
+        appendLine("Agent Browser plugin version: ${version ?: "unknown"}")
+        appendLine("IDE: ${com.intellij.openapi.application.ApplicationInfo.getInstance().fullApplicationName}")
+        appendLine("browser_evaluate allowed: ${AgentBrowserSettings.getInstance().allowEvaluate}")
+        appendLine("Viewport: ${viewport?.describe() ?: "fits the tool window"}")
+        appendLine("Color scheme: ${colorSchemeText()}")
+        appendLine("Media emulation: ${media?.describe()?.takeIf { it.isNotEmpty() } ?: "none"}")
+        appendLine("Screenshots folder: ${screenshotDir()} (newest $MAX_SCREENSHOTS kept)")
+        val open = session?.takeIf { !it.isClosed } != null
+        if (open) {
+            val info = runCatching { evaluateValue("({url: location.href, title: document.title})", timeoutMs = 3_000) as? JsonObject }.getOrNull()
+            appendLine("Page: ${info?.str("url")} (${info?.str("title")})")
+            appendLine("Requests in flight: ${events.pendingRequests().size}")
+            val next = runCatching { evaluateValue("window.__agentBrowserNextDialog || null", timeoutMs = 3_000) as? JsonObject }.getOrNull()
+            appendLine("Next dialog: " + when (next) {
+                null -> "default (alert: OK, confirm and prompt: Cancel)"
+                else -> if (next["accept"]?.jsonPrimitive?.contentOrNull == "true") "accept" else "dismiss"
+            })
+        }
+        else {
+            appendLine("Page: browser not opened yet (browser_navigate opens it)")
+        }
+        append(recentDialogsText())
+    }.trimEnd()
+
+    private fun recentDialogsText(): String {
+        val dialogs = events.consoleEntries().map { it.text }.filter { it.startsWith(DIALOG_PREFIX) }.takeLast(10)
+        return if (dialogs.isEmpty()) "No dialogs so far." else "Recent dialogs:\n" + dialogs.joinToString("\n") { "- " + it.removePrefix(DIALOG_PREFIX).trim() }
+    }
+
     suspend fun reload(): String {
         status("reload")
         session()
@@ -273,6 +419,10 @@ class AgentBrowserService(private val project: Project) : Disposable {
     }
 
     suspend fun evaluate(expression: String): String {
+        if (!AgentBrowserSettings.getInstance().allowEvaluate) {
+            throw CdpException("browser_evaluate is turned off in Settings | Tools | Agent Browser. " +
+                "Use browser_snapshot, browser_take_screenshot and the other tools instead.")
+        }
         status("evaluate")
         val value = evaluateValue(expression)
         return when (value) {
@@ -282,12 +432,28 @@ class AgentBrowserService(private val project: Project) : Disposable {
         }
     }
 
-    suspend fun screenshot(fullPage: Boolean): String {
-        status("screenshot")
+    suspend fun screenshot(fullPage: Boolean, ref: String?): String {
+        status(if (ref != null) "screenshot $ref" else "screenshot")
         val s = session()
+        if (ref != null && fullPage) throw CdpException("Give either ref or fullPage, not both.")
+        val box = ref?.let {
+            evaluateValue(PageScripts.rect(it), briefErrors = true) as? JsonObject ?: throw CdpException("Could not locate $it")
+        }
         val params = buildJsonObject {
             put("format", "png")
-            if (fullPage) {
+            if (box != null) {
+                val w = box["width"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+                val h = box["height"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+                if (w < 1 || h < 1) throw CdpException("Element $ref has no visible size (${w}x$h).")
+                put("captureBeyondViewport", true)
+                put("clip", buildJsonObject {
+                    put("x", box["x"]!!.jsonPrimitive.doubleOrNull ?: 0.0)
+                    put("y", box["y"]!!.jsonPrimitive.doubleOrNull ?: 0.0)
+                    put("width", w); put("height", minOf(h, 16_000.0))
+                    put("scale", 1)
+                })
+            }
+            else if (fullPage) {
                 val metrics = s.call("Page.getLayoutMetrics")
                 val size = (metrics["cssContentSize"] ?: metrics["contentSize"]) as? JsonObject
                 val width = size?.get("width")?.jsonPrimitive?.doubleOrNull
@@ -305,16 +471,35 @@ class AgentBrowserService(private val project: Project) : Disposable {
         val data = s.call("Page.captureScreenshot", params, timeoutMs = 25_000).str("data")
             ?: throw CdpException("Screenshot returned no data")
         val bytes = Base64.getDecoder().decode(data)
-        val dir = Path.of(System.getProperty("java.io.tmpdir"), "agent-browser", "screenshots")
+        val dir = screenshotDir()
         Files.createDirectories(dir)
         pruneScreenshots(dir)
         val file = dir.resolve("screenshot-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")) + ".png")
         Files.write(file, bytes)
-        return "Saved screenshot of ${currentUrl()} to:\n$file\n\nOpen this PNG file with your file-reading tool to view it."
+        val what = box?.let { "${it.str("target")} [ref=$ref] on " } ?: ""
+        return "Saved screenshot of $what${currentUrl()} to:\n$file\n\n" +
+            "Open this PNG file with your file-reading tool to view it. Screenshots are kept outside the project, " +
+            "in ${screenshotDir()}; only the newest $MAX_SCREENSHOTS are kept."
     }
 
-    suspend fun waitFor(text: String?, textGone: String?, seconds: Double?): String {
+    suspend fun waitFor(text: String?, textGone: String?, seconds: Double?, networkIdle: Boolean = false): String {
         status("wait")
+        if (networkIdle) {
+            session()
+            val timeoutMs = ((seconds ?: 10.0) * 1000).toLong()
+            try {
+                withTimeout(timeoutMs) {
+                    while (events.networkIdleMillis() < NETWORK_IDLE_MS) delay(100)
+                }
+            }
+            catch (_: TimeoutCancellationException) {
+                val pending = events.pendingRequests()
+                throw CdpException("Network did not become idle within ${timeoutMs / 1000.0}s; ${pending.size} request(s) still pending" +
+                    pending.take(5).joinToString("") { "\n- $it" } +
+                    "\nLong-lived connections (polling, server-sent events) never finish; wait for text instead.")
+            }
+            if (text == null && textGone == null) return "Network idle (no requests for ${NETWORK_IDLE_MS}ms)."
+        }
         if (text == null && textGone == null) {
             delay(((seconds ?: 1.0) * 1000).toLong())
             return "Waited ${seconds ?: 1.0}s"
@@ -403,7 +588,8 @@ class AgentBrowserService(private val project: Project) : Disposable {
 
     private suspend fun pageSummary(): String {
         val info = evaluateValue("({url: location.href, title: document.title})") as? JsonObject
-        val vp = viewport?.let { "\nViewport: ${it.describe()}" } ?: ""
+        val vp = (viewport?.let { "\nViewport: ${it.describe()}" } ?: "") +
+            (media?.let { "\nMedia: ${it.describe()}" } ?: "")
         return "URL: ${info?.str("url")}\nTitle: ${info?.str("title")}$vp"
     }
 
@@ -466,7 +652,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
     private fun pruneScreenshots(dir: Path) {
         runCatching {
             Files.list(dir).use { stream ->
-                stream.sorted(Comparator.reverseOrder()).skip(50).forEach { Files.deleteIfExists(it) }
+                stream.sorted(Comparator.reverseOrder()).skip(MAX_SCREENSHOTS - 1L).forEach { Files.deleteIfExists(it) }
             }
         }
     }
@@ -491,6 +677,16 @@ class AgentBrowserService(private val project: Project) : Disposable {
         fun describe() = "${width}x$height" + if (mobile) " (mobile, touch)" else ""
     }
 
+    private data class MediaEmulation(val colorScheme: String?, val reducedMotion: String?, val mediaType: String?) {
+        fun describe() = listOfNotNull(
+            colorScheme?.let { "prefers-color-scheme: $it" },
+            reducedMotion?.let { "prefers-reduced-motion: $it" },
+            mediaType?.let { "media: $it" },
+        ).joinToString(", ")
+    }
+
+    private fun screenshotDir(): Path = Path.of(System.getProperty("java.io.tmpdir"), "agent-browser", "screenshots")
+
     private data class KeyDef(val key: String, val code: String, val keyCode: Int, val text: String?)
 
     companion object {
@@ -498,6 +694,9 @@ class AgentBrowserService(private val project: Project) : Disposable {
 
         fun getInstance(project: Project): AgentBrowserService = project.service()
 
+        private const val MAX_SCREENSHOTS = 50
+        private const val DIALOG_PREFIX = "[dialog]"
+        private const val NETWORK_IDLE_MS = 500L
         private const val MIN_SIZE = 200
         private const val MAX_WIDTH = 3840
         private const val MAX_HEIGHT = 4320

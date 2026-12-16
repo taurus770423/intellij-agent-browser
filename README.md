@@ -79,18 +79,27 @@ Claude Code ──MCP──▶ IntelliJ 內建 MCP Server ──▶ BrowserTools
 
 | 工具 | 說明 |
 |---|---|
+| `browser_status` | 外掛版本、目前頁面、viewport／媒體模擬、截圖資料夾、最近的對話框；不會開啟瀏覽器 |
 | `browser_navigate` | 開啟網址並等待載入 |
 | `browser_navigate_back` / `browser_reload` | 上一頁 / 重新整理 |
 | `browser_resize` | 調整 viewport 寬高（mobile / tablet / laptop / desktop 預設或指定寬度），檢查 RWD；會警告水平溢出與缺少 viewport meta |
+| `browser_emulate_media` | 模擬 `prefers-color-scheme`（light / dark）、`prefers-reduced-motion`（reduce）與 print 媒體；未指定時使用設定中的預設配色（淺色） |
 | `browser_snapshot` | 頁面文字大綱（含 `[ref=eN]`），讀頁面優先用這個 |
-| `browser_click` / `browser_type` / `browser_select_option` / `browser_press_key` | 互動（真實滑鼠/鍵盤事件） |
-| `browser_evaluate` | 在頁面執行 JS 並回傳 JSON |
-| `browser_take_screenshot` | 截圖存成 PNG，回傳路徑讓 agent 讀檔查看 |
-| `browser_wait_for` | 等文字出現/消失或等幾秒 |
+| `browser_click` / `browser_hover` / `browser_type` / `browser_select_option` / `browser_press_key` | 互動（真實滑鼠/鍵盤事件；hover 會觸發 `:hover` 樣式與 tooltip） |
+| `browser_handle_dialog` | 設定下一個 alert / confirm / prompt 要接受或取消（可填 prompt 文字） |
+| `browser_evaluate` | 在頁面執行 JS 並回傳 JSON；可在設定中停用 |
+| `browser_take_screenshot` | 截圖存成 PNG（可視範圍、整頁，或用 `ref` 只截單一元素），回傳路徑讓 agent 讀檔查看 |
+| `browser_wait_for` | 等文字出現/消失、等網路閒置（`networkIdle`，500ms 內沒有請求）或等幾秒 |
 | `browser_console_messages` | console、未捕捉例外、瀏覽器 log |
 | `browser_network_requests` | 自上次 navigate 以來的請求與狀態碼 |
 
 > IntelliJ 2026.3 的 MCP 工具結果只支援文字，所以截圖以「存檔 + 回傳路徑」的方式提供。
+
+- **截圖位置**：系統暫存資料夾的 `agent-browser/screenshots`（Windows 為 `%TEMP%\agent-browser\screenshots`），不會寫進專案；只保留最新 50 張，較舊的在下次截圖時刪除。`browser_status` 會顯示實際路徑。
+- **對話框**：alert / confirm / prompt 永遠不會卡住瀏覽器。預設 alert 按確定、confirm 與 prompt 按取消；每個對話框都會以 `[dialog]` 開頭的 warning 記到 console。做法是在頁面中替換這三個函式，所以頁面看到的 `window.alert` 不是原生函式。`beforeunload` 提示一律略過並離開頁面。
+- **唯讀標記**：`browser_status`、`browser_snapshot`、`browser_take_screenshot`、`browser_wait_for`、`browser_console_messages`、`browser_network_requests` 帶有 MCP 的 `readOnlyHint`；`browser_evaluate` 標為 `destructiveHint`。
+- **預設配色**：頁面預設看到 `prefers-color-scheme: light`，不受 IDE 或作業系統的深色主題影響，所以每台電腦的驗證結果一致（和 Playwright 的預設相同）。可在 **Settings → Tools → Agent Browser** 改成深色或「跟隨系統」；agent 用 `browser_emulate_media` 指定的配色優先，`reset` 後回到這個預設。`browser_status` 會顯示目前生效的配色。
+- **停用 `browser_evaluate`**：**Settings → Tools → Agent Browser** 取消勾選後，`browser_evaluate` 會回傳錯誤，其他工具照常運作。
 
 ## 開發
 

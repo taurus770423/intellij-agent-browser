@@ -185,6 +185,14 @@ if (!window.__agentBrowser) {
       return {x, y, target: describe(el), covered};
     }
 
+    // Element box in document coordinates (CSS px), for clipped screenshots.
+    function rect(ref) {
+      const el = resolve(ref);
+      el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+      const r = el.getBoundingClientRect();
+      return {x: r.left + window.scrollX, y: r.top + window.scrollY, width: r.width, height: r.height, target: describe(el)};
+    }
+
     function selectAll(ref) {
       const el = resolve(ref);
       el.focus();
@@ -209,7 +217,7 @@ if (!window.__agentBrowser) {
       return matched;
     }
 
-    return {snapshot, resolve, point, selectAll, selectOption, describe};
+    return {snapshot, resolve, point, rect, selectAll, selectOption, describe};
   })();
 }
 """.trimIndent()
@@ -219,6 +227,40 @@ if (!window.__agentBrowser) {
     fun snapshot(maxLines: Int) = call("window.__agentBrowser.snapshot($maxLines)")
 
     fun point(ref: String) = call("window.__agentBrowser.point(${js(ref)})")
+
+    /**
+     * Replaces alert, confirm and prompt so they never block: each logs "[dialog] ..." as a console warning and
+     * answers from window.__agentBrowserNextDialog ({accept, text}, set by browser_handle_dialog, used once),
+     * or by default with OK for alert and Cancel for confirm and prompt.
+     */
+    val DIALOGS = """
+        (() => {
+          if (window.__agentBrowserDialogs) return;
+          window.__agentBrowserDialogs = true;
+          const take = () => { const r = window.__agentBrowserNextDialog; window.__agentBrowserNextDialog = undefined; return r; };
+          const log = (type, message, outcome, byDefault) => console.warn(
+            '[dialog] ' + type + ' "' + String(message ?? '').slice(0, 200) + '" -> ' + outcome + (byDefault ? ' (default)' : ''));
+          window.alert = function (message) {
+            const r = take();
+            log('alert', message, 'accepted', !r);
+          };
+          window.confirm = function (message) {
+            const r = take();
+            const ok = r ? !!r.accept : false;
+            log('confirm', message, ok ? 'accepted' : 'dismissed', !r);
+            return ok;
+          };
+          window.prompt = function (message, defaultValue) {
+            const r = take();
+            const ok = r ? !!r.accept : false;
+            const value = ok ? (r.text ?? defaultValue ?? '') : null;
+            log('prompt', message, ok ? 'accepted with "' + value + '"' : 'dismissed', !r);
+            return value;
+          };
+        })()
+    """.trimIndent()
+
+    fun rect(ref: String) = call("window.__agentBrowser.rect(${js(ref)})")
 
     fun selectAll(ref: String) = call("window.__agentBrowser.selectAll(${js(ref)})")
 

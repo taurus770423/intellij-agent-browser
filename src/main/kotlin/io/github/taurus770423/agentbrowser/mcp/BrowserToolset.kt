@@ -5,6 +5,8 @@ package io.github.taurus770423.agentbrowser.mcp
 import com.intellij.mcpserver.McpToolset
 import com.intellij.mcpserver.annotations.McpDescription
 import com.intellij.mcpserver.annotations.McpTool
+import com.intellij.mcpserver.annotations.McpToolHintValue
+import com.intellij.mcpserver.annotations.McpToolHints
 import com.intellij.mcpserver.mcpFail
 import com.intellij.mcpserver.project
 import io.github.taurus770423.agentbrowser.browser.AgentBrowserService
@@ -38,6 +40,7 @@ class BrowserToolset : McpToolset {
     }
 
     @McpTool(name = "browser_navigate")
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.TRUE)
     @McpDescription("""
         |Opens a URL in the IDE's Agent Browser tool window (embedded Chromium) and waits for the page to load.
         |Use it to check the front end you are developing, e.g. http://localhost:5173.
@@ -49,14 +52,75 @@ class BrowserToolset : McpToolset {
     ): String = withBrowser { it.navigate(url) }
 
     @McpTool(name = "browser_navigate_back")
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
     @McpDescription("Goes back to the previous page in the Agent Browser history.")
     suspend fun browser_navigate_back(): String = withBrowser { it.goBack() }
 
     @McpTool(name = "browser_reload")
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
     @McpDescription("Reloads the current page in the Agent Browser, e.g. after changing code without hot reload.")
     suspend fun browser_reload(): String = withBrowser { it.reload() }
 
+    @McpTool(name = "browser_status")
+    @McpToolHints(readOnlyHint = McpToolHintValue.TRUE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    @McpDescription("""
+        |Reports the Agent Browser plugin version, whether browser_evaluate is allowed, the active viewport and
+        |media emulation, the current page, where screenshots are saved, and recent JavaScript dialogs.
+        |Does not open the browser. Use it to check which features the installed plugin supports.
+    """)
+    suspend fun browser_status(): String = withBrowser { it.statusReport() }
+
+    @McpTool(name = "browser_hover")
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    @McpDescription("""
+        |Moves the mouse over an element, by ref from browser_snapshot, with a real mouse event, so :hover styles,
+        |tooltips and hover menus appear. The pointer stays there until the next click or hover. Follow with
+        |browser_snapshot or browser_take_screenshot to check the hover state.
+    """)
+    suspend fun browser_hover(
+        @McpDescription("Element ref from browser_snapshot, e.g. e12.")
+        ref: String,
+    ): String = withBrowser { it.hover(ref) }
+
+    @McpTool(name = "browser_emulate_media")
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    @McpDescription("""
+        |Emulates CSS media features to check dark mode, reduced motion and print styles:
+        |prefers-color-scheme (light, dark), prefers-reduced-motion (reduce, no-preference) and the media type
+        |(screen, print). Arguments left out keep their current value; reset clears all emulation. The setting stays
+        |in effect across navigations. Returns what the page's matchMedia now reports.
+        |Without emulation pages see the default color scheme from Settings | Tools | Agent Browser (light unless
+        |the user changed it), not the IDE or OS theme; browser_status shows the scheme in effect.
+    """)
+    suspend fun browser_emulate_media(
+        @McpDescription("light or dark.")
+        colorScheme: String? = null,
+        @McpDescription("reduce or no-preference.")
+        reducedMotion: String? = null,
+        @McpDescription("screen or print.")
+        media: String? = null,
+        @McpDescription("Clear all media emulation.")
+        reset: Boolean = false,
+    ): String = withBrowser { it.emulateMedia(colorScheme, reducedMotion, media, reset) }
+
+    @McpTool(name = "browser_handle_dialog")
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    @McpDescription("""
+        |Sets how the NEXT alert, confirm or prompt in the current page is answered; call it before the action
+        |that opens the dialog (it is forgotten when the page navigates). Dialogs never block the browser: by default
+        |alert is closed with OK and confirm and prompt are cancelled; beforeunload prompts are skipped and the page
+        |is left. Every dialog is logged to browser_console_messages as a warning starting with [dialog], and
+        |browser_status lists recent ones.
+    """)
+    suspend fun browser_handle_dialog(
+        @McpDescription("true to accept (OK), false to dismiss (Cancel).")
+        accept: Boolean,
+        @McpDescription("Text to enter in a prompt() dialog when accepting.")
+        promptText: String? = null,
+    ): String = withBrowser { it.handleNextDialog(accept, promptText) }
+
     @McpTool(name = "browser_resize")
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
     @McpDescription("""
         |Sets the page viewport size to check responsive layouts at different widths, like DevTools device mode.
         |Give a preset (mobile 375x812, tablet 768x1024, laptop 1366x768, desktop 1920x1080) or an exact width
@@ -76,6 +140,7 @@ class BrowserToolset : McpToolset {
     ): String = withBrowser { it.resize(width, height, preset, mobile) }
 
     @McpTool(name = "browser_snapshot")
+    @McpToolHints(readOnlyHint = McpToolHintValue.TRUE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
     @McpDescription("""
         |Returns a compact text outline of the visible page: landmarks, headings, text, and interactive elements
         |with their state. Interactive elements carry a [ref=eN] that browser_click, browser_type and
@@ -88,6 +153,7 @@ class BrowserToolset : McpToolset {
     ): String = withBrowser { it.snapshot(maxLines.coerceIn(20, 5000)) }
 
     @McpTool(name = "browser_click")
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
     @McpDescription("Clicks an element, by ref from browser_snapshot, with a real mouse event at its center.")
     suspend fun browser_click(
         @McpDescription("Element ref from browser_snapshot, e.g. e12.")
@@ -97,6 +163,7 @@ class BrowserToolset : McpToolset {
     ): String = withBrowser { it.click(ref, doubleClick) }
 
     @McpTool(name = "browser_type")
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
     @McpDescription("""
         |Focuses an editable element (input, textarea, contenteditable) by ref and types text into it,
         |replacing the current content unless clear is false. Works with framework-controlled inputs (React, Vue).
@@ -113,6 +180,7 @@ class BrowserToolset : McpToolset {
     ): String = withBrowser { it.type(ref, text, submit, clear) }
 
     @McpTool(name = "browser_select_option")
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
     @McpDescription("Selects one or more options in a <select> element, by option value or visible label.")
     suspend fun browser_select_option(
         @McpDescription("Ref of the <select> element.")
@@ -122,6 +190,7 @@ class BrowserToolset : McpToolset {
     ): String = withBrowser { it.selectOption(ref, values) }
 
     @McpTool(name = "browser_press_key")
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
     @McpDescription("Presses a key in the focused element: a single character, or Enter, Tab, Escape, Backspace, Delete, Space, ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, F1-F12.")
     suspend fun browser_press_key(
         @McpDescription("Key name or a single character.")
@@ -129,9 +198,11 @@ class BrowserToolset : McpToolset {
     ): String = withBrowser { it.pressKey(key) }
 
     @McpTool(name = "browser_evaluate")
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.TRUE, openWorldHint = McpToolHintValue.TRUE)
     @McpDescription("""
         |Evaluates a JavaScript expression in the page and returns its JSON-serialized value (promises are awaited).
         |Use it to inspect state the snapshot does not show, e.g. `getComputedStyle(document.querySelector('h1')).color`.
+        |The user can turn this tool off in Settings | Tools | Agent Browser; then it returns an error.
     """)
     suspend fun browser_evaluate(
         @McpDescription("JavaScript expression. Wrap statements in an IIFE: (() => { ...; return value; })()")
@@ -139,28 +210,39 @@ class BrowserToolset : McpToolset {
     ): String = withBrowser { it.evaluate(expression) }
 
     @McpTool(name = "browser_take_screenshot")
+    @McpToolHints(readOnlyHint = McpToolHintValue.TRUE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
     @McpDescription("""
-        |Captures a PNG screenshot of the Agent Browser page and saves it to a temporary file, returning its path.
-        |Read that image file to see the page. Use it to check layout and visual styling; use browser_snapshot
-        |for text and structure.
+        |Captures a PNG screenshot of the Agent Browser page, or of one element by ref, and returns its file path.
+        |Read that image file to see it. Use it to check layout and visual styling; use browser_snapshot for text
+        |and structure. Files go to the system temp folder (agent-browser/screenshots), never into the project;
+        |only the newest 50 are kept.
     """)
     suspend fun browser_take_screenshot(
         @McpDescription("Capture the whole scrollable page instead of the visible viewport.")
         fullPage: Boolean = false,
-    ): String = withBrowser { it.screenshot(fullPage) }
+        @McpDescription("Capture only this element (ref from browser_snapshot), e.g. a single component.")
+        ref: String? = null,
+    ): String = withBrowser { it.screenshot(fullPage, ref?.takeIf { r -> r.isNotBlank() }) }
 
     @McpTool(name = "browser_wait_for")
-    @McpDescription("Waits until text appears and/or disappears on the page, or for a number of seconds if no text is given.")
+    @McpToolHints(readOnlyHint = McpToolHintValue.TRUE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    @McpDescription("""
+        |Waits until text appears and/or disappears on the page, until the network is idle (no requests for 500ms,
+        |e.g. after an SPA loads its data), or for a number of seconds if nothing else is given.
+    """)
     suspend fun browser_wait_for(
         @McpDescription("Text to wait for.")
         text: String? = null,
         @McpDescription("Text to wait to disappear.")
         textGone: String? = null,
-        @McpDescription("Timeout in seconds when waiting for text (default 10), or the time to wait if no text is given.")
+        @McpDescription("Wait for network idle first (no requests in flight for 500ms).")
+        networkIdle: Boolean = false,
+        @McpDescription("Timeout in seconds when waiting for text or network idle (default 10), or the time to wait if nothing else is given.")
         seconds: Double? = null,
-    ): String = withBrowser { it.waitFor(text, textGone, seconds) }
+    ): String = withBrowser { it.waitFor(text, textGone, seconds, networkIdle) }
 
     @McpTool(name = "browser_console_messages")
+    @McpToolHints(readOnlyHint = McpToolHintValue.TRUE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
     @McpDescription("Returns console messages, uncaught exceptions and browser log entries (such as failed resource loads) from the Agent Browser.")
     suspend fun browser_console_messages(
         @McpDescription("Minimum level: debug, log, info, warning or error (default: all).")
@@ -170,6 +252,7 @@ class BrowserToolset : McpToolset {
     ): String = withBrowser { it.consoleMessages(level, clear) }
 
     @McpTool(name = "browser_network_requests")
+    @McpToolHints(readOnlyHint = McpToolHintValue.TRUE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
     @McpDescription("Lists network requests made since the last browser_navigate, with method, URL, status and resource type.")
     suspend fun browser_network_requests(
         @McpDescription("Only requests whose URL contains this text.")

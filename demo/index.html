@@ -16,6 +16,21 @@
       .wide-only { display: none; }
       .narrow-only { display: block; }
     }
+    /* browser_hover: the tip appears only while the pointer is over the button. */
+    .tip { visibility: hidden; margin-left: .5rem; color: #555; }
+    #help:hover + .tip { visibility: visible; }
+    #help:hover { background: gold; }
+    /* browser_emulate_media: colour scheme and motion indicators. */
+    .scheme-dark, .motion-reduced { display: none; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #1e1f22; color: #ddd; }
+      .scheme-light { display: none; }
+      .scheme-dark { display: inline; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .motion-full { display: none; }
+      .motion-reduced { display: inline; }
+    }
   </style>
 </head>
 <body>
@@ -24,6 +39,9 @@
   <p>A small page for trying the Agent Browser tools.</p>
   <p class="wide-only">Layout: wide (more than 600px)</p>
   <p class="narrow-only">Layout: narrow (600px or less)</p>
+  <p>Theme: <span class="scheme-light">light</span><span class="scheme-dark">dark</span>,
+    motion: <span class="motion-full">full</span><span class="motion-reduced">reduced</span></p>
+  <p><button id="help" type="button">Hover for help</button><span class="tip" role="tooltip">Help: fill in the form below.</span></p>
   <form class="card" id="form">
     <label for="name">Name</label>
     <input id="name" placeholder="Your name">
@@ -39,6 +57,13 @@
   <p id="result" class="hidden"></p>
   <button id="boom" type="button">Throw an error</button>
   <button id="fetch" type="button">Load missing resource</button>
+  <p>
+    <button id="alert" type="button">Show alert</button>
+    <button id="confirm" type="button">Ask to confirm</button>
+    <button id="prompt" type="button">Ask for a word</button>
+    <span id="dialog-result"></span>
+  </p>
+  <p><button id="load" type="button">Load data slowly</button> <span id="data"></span></p>
 </main>
 <script>
   console.log('demo page loaded');
@@ -57,6 +82,26 @@
   });
   document.getElementById('fetch').addEventListener('click', () => {
     fetch('https://example.invalid/missing.json').catch(err => console.warn('fetch failed:', err.message));
+  });
+  const dialogResult = document.getElementById('dialog-result');
+  document.getElementById('alert').addEventListener('click', () => {
+    alert('Saved!');
+    dialogResult.textContent = 'Alert closed';
+  });
+  document.getElementById('confirm').addEventListener('click', () => {
+    dialogResult.textContent = confirm('Delete everything?') ? 'Confirmed' : 'Cancelled';
+  });
+  document.getElementById('prompt').addEventListener('click', () => {
+    dialogResult.textContent = 'Word: ' + prompt('Type a word', 'default');
+  });
+  // browser_wait_for networkIdle: two requests with a 300ms gap, shorter than the 500ms idle window.
+  document.getElementById('load').addEventListener('click', async () => {
+    document.getElementById('data').textContent = 'Loading...';
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    await fetch('index.html?step=1', {cache: 'no-store'});
+    await wait(300);
+    const r = await fetch('index.html?step=2', {cache: 'no-store'});
+    document.getElementById('data').textContent = 'Loaded ' + (await r.text()).length + ' bytes';
   });
 </script>
 </body>
