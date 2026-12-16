@@ -120,6 +120,8 @@ class AgentBrowserService(private val project: Project) : Disposable {
      * reports when it does not match (e.g. the tool window is hidden), or null.
      */
     private suspend fun setRenderSize(size: Dimension?): Dimension? {
+        // Already filling the tool window: nothing will change, so there is nothing to wait for.
+        if (size == null && renderSize == null) return null
         val before = outerSize()
         withContext(Dispatchers.EDT) {
             renderSize = size
@@ -264,23 +266,36 @@ class AgentBrowserService(private val project: Project) : Disposable {
     /** Mobile viewport rules and touch; the size itself comes from [setRenderSize] (0 keeps the real size). */
     private suspend fun applyViewportEmulation(s: CdpSession, vp: Viewport?) {
         val mobile = vp?.mobile == true
-        if (mobile) {
-            s.call("Emulation.setDeviceMetricsOverride", buildJsonObject {
-                put("width", 0)
-                put("height", 0)
-                put("deviceScaleFactor", 0)
-                put("mobile", true)
-            })
-            metricsOverride = true
+        // An Emulation command that changes nothing (setting the override again, clearing one that is not set)
+        // is never answered by the embedded browser, so only send real changes, and do not fail on a silent one.
+        if (mobile != metricsOverride) {
+            if (mobile) {
+                emulationCall(s, "Emulation.setDeviceMetricsOverride", buildJsonObject {
+                    put("width", 0)
+                    put("height", 0)
+                    put("deviceScaleFactor", 0)
+                    put("mobile", true)
+                })
+            }
+            else {
+                emulationCall(s, "Emulation.clearDeviceMetricsOverride")
+            }
+            metricsOverride = mobile
         }
-        else if (metricsOverride) {
-            s.call("Emulation.clearDeviceMetricsOverride", timeoutMs = 5_000)
-            metricsOverride = false
-        }
-        s.call("Emulation.setTouchEmulationEnabled", buildJsonObject {
+        emulationCall(s, "Emulation.setTouchEmulationEnabled", buildJsonObject {
             put("enabled", mobile)
             if (mobile) put("maxTouchPoints", 5)
         })
+    }
+
+    private suspend fun emulationCall(s: CdpSession, method: String, params: JsonObject = buildJsonObject { }) {
+        try {
+            s.call(method, params, timeoutMs = 3_000)
+        }
+        catch (e: CdpException) {
+            if (e.cause !is TimeoutCancellationException) throw e
+            thisLogger().info("$method was not answered; assuming it took effect")
+        }
     }
 
     private suspend fun measuredViewport(target: Viewport? = null): String {
