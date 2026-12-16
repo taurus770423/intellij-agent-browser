@@ -1,4 +1,4 @@
-package io.github.agentbrowser.browser
+package io.github.taurus770423.agentbrowser.browser
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement

@@ -1,14 +1,14 @@
 @file:Suppress("FunctionName", "unused")
 
-package io.github.agentbrowser.mcp
+package io.github.taurus770423.agentbrowser.mcp
 
 import com.intellij.mcpserver.McpToolset
 import com.intellij.mcpserver.annotations.McpDescription
 import com.intellij.mcpserver.annotations.McpTool
 import com.intellij.mcpserver.mcpFail
 import com.intellij.mcpserver.project
-import io.github.agentbrowser.browser.AgentBrowserService
-import io.github.agentbrowser.browser.CdpException
+import io.github.taurus770423.agentbrowser.browser.AgentBrowserService
+import io.github.taurus770423.agentbrowser.browser.CdpException
 import kotlinx.coroutines.currentCoroutineContext
 
 /**

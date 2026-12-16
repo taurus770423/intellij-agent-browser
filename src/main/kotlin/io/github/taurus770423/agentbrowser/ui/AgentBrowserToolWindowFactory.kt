@@ -1,4 +1,4 @@
-package io.github.agentbrowser.ui
+package io.github.taurus770423.agentbrowser.ui
 
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
@@ -7,7 +7,7 @@ import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.jcef.JBCefApp
-import io.github.agentbrowser.browser.AgentBrowserService
+import io.github.taurus770423.agentbrowser.browser.AgentBrowserService
 import javax.swing.SwingConstants
 
 class AgentBrowserToolWindowFactory : ToolWindowFactory, DumbAware {

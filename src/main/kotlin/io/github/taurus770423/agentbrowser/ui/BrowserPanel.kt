@@ -1,4 +1,4 @@
-package io.github.agentbrowser.ui
+package io.github.taurus770423.agentbrowser.ui
 
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
@@ -13,7 +13,7 @@ import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import io.github.agentbrowser.browser.AgentBrowserService
+import io.github.taurus770423.agentbrowser.browser.AgentBrowserService
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.handler.CefDisplayHandlerAdapter
