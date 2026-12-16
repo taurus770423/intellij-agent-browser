@@ -10,6 +10,12 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.jcef.JBCefApp
 import com.intellij.ui.jcef.JBCefBrowser
+import com.intellij.ui.jcef.JBCefBrowserBuilder
+import java.awt.Color
+import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import javax.imageio.ImageIO
 import io.github.taurus770423.agentbrowser.settings.AgentBrowserSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -57,6 +63,10 @@ class AgentBrowserService(private val project: Project) : Disposable {
     /** The settings' default color scheme last applied to the session, to notice when the user changes it. */
     @Volatile
     private var appliedDefaultScheme: String? = null
+
+    /** The colour Chrome would paint behind the current page (see [syncCanvas]). */
+    @Volatile
+    private var canvasColor: Color = Color.WHITE
     private val sessionMutex = Mutex()
     private val statusListeners = CopyOnWriteArrayList<(String) -> Unit>()
 
@@ -66,11 +76,12 @@ class AgentBrowserService(private val project: Project) : Disposable {
     fun browser(): JBCefBrowser {
         browser?.let { if (!it.isDisposed) return it }
         check(JBCefApp.isSupported()) { "JCEF is not supported in this IDE runtime" }
-        val created = JBCefBrowser.createBuilder()
+        val builder = JBCefBrowser.createBuilder()
             .setUrl("about:blank")
             .setCreateImmediately(true)
             .setEnableOpenDevToolsMenuItem(true)
-            .build()
+        val created = CanvasBackgroundBrowser(builder)
+        paintBackground(created, canvasColor)
         Disposer.register(this, created)
         browser = created
         return created
@@ -269,6 +280,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
             status("media: reset")
             media = null
             applyMedia(s)
+            syncCanvas()
             return "Media emulation cleared; color scheme: ${colorSchemeText()}.\n" + measuredMedia()
         }
         fun pick(name: String, value: String?, allowed: Set<String>): String? {
@@ -288,6 +300,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
         status("media ${target.describe()}")
         media = target
         applyMedia(s)
+        syncCanvas()
         delay(150)
         return "Emulating ${target.describe()}.\n" + measuredMedia()
     }
@@ -438,6 +451,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
         status(if (ref != null) "screenshot $ref" else "screenshot")
         val s = session()
         if (ref != null && fullPage) throw CdpException("Give either ref or fullPage, not both.")
+        syncCanvas()
         val box = ref?.let {
             evaluateValue(PageScripts.rect(it), briefErrors = true) as? JsonObject ?: throw CdpException("Could not locate $it")
         }
@@ -472,7 +486,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
         }
         val data = s.call("Page.captureScreenshot", params, timeoutMs = 25_000).str("data")
             ?: throw CdpException("Screenshot returned no data")
-        val bytes = Base64.getDecoder().decode(data)
+        val bytes = flattenScreenshot(Base64.getDecoder().decode(data))
         val dir = screenshotDir()
         Files.createDirectories(dir)
         pruneScreenshots(dir)
@@ -606,6 +620,52 @@ class AgentBrowserService(private val project: Project) : Disposable {
         catch (e: TimeoutCancellationException) {
             if (failOnTimeout) throw CdpException("Page did not finish loading within ${timeoutMs / 1000}s")
         }
+        syncCanvas()
+    }
+
+    /**
+     * Shows the page on the background Chrome would paint. The embedded browser leaves areas the page does not
+     * paint transparent: the tool window showed the IDE background through them (dark in dark themes) and
+     * screenshots had transparent pixels (which image viewers show as white, hiding light text on dark pages).
+     * Chrome fills them with the CSS `Canvas` colour: white, or dark when the page opts into a dark color-scheme
+     * and the user prefers dark. This asks the page for that colour and uses it behind the browser and when
+     * saving screenshots. (Emulation.setDefaultBackgroundColorOverride is accepted but has no effect in JCEF.)
+     */
+    private suspend fun syncCanvas() {
+        if (session == null) return
+        val color = runCatching { evaluateValue(PageScripts.CANVAS_COLOR, timeoutMs = 2_000, briefErrors = true)?.jsonPrimitive?.contentOrNull }
+            .getOrNull() ?: return
+        val (r, g, b) = Regex("""rgba?\((\d+),\s*(\d+),\s*(\d+)""").find(color)?.destructured ?: return
+        val canvas = Color(r.toInt(), g.toInt(), b.toInt())
+        if (canvas == canvasColor) return
+        canvasColor = canvas
+        withContext(Dispatchers.EDT) { browser?.let { paintBackground(it, canvas) } }
+    }
+
+    private fun paintBackground(b: JBCefBrowser, color: Color) {
+        b.component.background = color
+        b.cefBrowser.uiComponent?.let {
+            it.background = color
+            it.repaint()
+        }
+        b.component.repaint()
+    }
+
+    /** Fills transparent screenshot pixels with [canvasColor], as Chrome's own screenshots would show them. */
+    private fun flattenScreenshot(png: ByteArray): ByteArray {
+        val image = runCatching { ImageIO.read(ByteArrayInputStream(png)) }.getOrNull() ?: return png
+        if (!image.colorModel.hasAlpha()) return png
+        val opaque = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_RGB)
+        val g = opaque.createGraphics()
+        try {
+            g.color = canvasColor
+            g.fillRect(0, 0, image.width, image.height)
+            g.drawImage(image, 0, 0, null)
+        }
+        finally {
+            g.dispose()
+        }
+        return ByteArrayOutputStream().also { ImageIO.write(opaque, "png", it) }.toByteArray()
     }
 
     private suspend fun mouseClick(x: Double, y: Double, clickCount: Int) {
@@ -677,6 +737,14 @@ class AgentBrowserService(private val project: Project) : Disposable {
 
     private data class Viewport(val width: Int, val height: Int, val mobile: Boolean) {
         fun describe() = "${width}x$height" + if (mobile) " (mobile, touch)" else ""
+    }
+
+    /**
+     * Starts with a white background, like a real browser, instead of JBCefBrowser's IDE background colour;
+     * [syncCanvas] then keeps it in step with the page.
+     */
+    private class CanvasBackgroundBrowser(builder: JBCefBrowserBuilder) : JBCefBrowser(builder) {
+        override fun getBackgroundColor(): Color = Color.WHITE
     }
 
     private data class MediaEmulation(val colorScheme: String?, val reducedMotion: String?, val mediaType: String?) {

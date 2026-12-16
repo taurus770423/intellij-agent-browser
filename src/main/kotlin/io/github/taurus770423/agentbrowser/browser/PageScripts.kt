@@ -228,6 +228,18 @@ if (!window.__agentBrowser) {
 
     fun point(ref: String) = call("window.__agentBrowser.point(${js(ref)})")
 
+    /** The CSS `Canvas` system colour for the root element: the colour Chrome paints behind the page. */
+    const val CANVAS_COLOR = """
+        (() => {
+          const probe = document.createElement('div');
+          probe.style.cssText = 'position:absolute;width:0;height:0;background-color:Canvas';
+          document.documentElement.appendChild(probe);
+          const color = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return color;
+        })()
+    """
+
     /**
      * Replaces alert, confirm and prompt so they never block: each logs "[dialog] ..." as a console warning and
      * answers from window.__agentBrowserNextDialog ({accept, text}, set by browser_handle_dialog, used once),

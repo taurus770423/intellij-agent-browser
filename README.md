@@ -99,6 +99,7 @@ Claude Code ──MCP──▶ IntelliJ 內建 MCP Server ──▶ BrowserTools
 - **對話框**：alert / confirm / prompt 永遠不會卡住瀏覽器。預設 alert 按確定、confirm 與 prompt 按取消；每個對話框都會以 `[dialog]` 開頭的 warning 記到 console。做法是在頁面中替換這三個函式，所以頁面看到的 `window.alert` 不是原生函式。`beforeunload` 提示一律略過並離開頁面。
 - **唯讀標記**：`browser_status`、`browser_snapshot`、`browser_take_screenshot`、`browser_wait_for`、`browser_console_messages`、`browser_network_requests` 帶有 MCP 的 `readOnlyHint`；`browser_evaluate` 標為 `destructiveHint`。
 - **預設配色**：頁面預設看到 `prefers-color-scheme: light`，不受 IDE 或作業系統的深色主題影響，所以每台電腦的驗證結果一致（和 Playwright 的預設相同）。可在 **Settings → Tools → Agent Browser** 改成深色或「跟隨系統」；agent 用 `browser_emulate_media` 指定的配色優先，`reset` 後回到這個預設。`browser_status` 會顯示目前生效的配色。
+- **頁面底色**：IntelliJ 內嵌的 Chromium 不會畫頁面的底色（沒設背景的地方是透明的），所以外掛會向頁面查詢 CSS 的 `Canvas` 顏色——一般是白色，頁面宣告 `color-scheme: dark` 且處於深色模式時是 `#121212`——並用它當面板的底色、填入截圖的透明處，讓你看到的畫面和 agent 的截圖都和 Chrome 一致。查詢時會在 `<html>` 下短暫加入再移除一個看不見的 `<div>`。
 - **停用 `browser_evaluate`**：**Settings → Tools → Agent Browser** 取消勾選後，`browser_evaluate` 會回傳錯誤，其他工具照常運作。
 
 ## 開發
