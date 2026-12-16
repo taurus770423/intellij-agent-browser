@@ -27,7 +27,11 @@ without it the IDE may not know which project's browser to use.
    - `browser_network_requests` with `onlyFailed: true` — 4xx/5xx and network errors (API calls, assets).
 7. For layout or visual changes, `browser_take_screenshot` (`fullPage: true` for long pages) and open the
    returned PNG path with your file-reading tool to look at it.
-8. Fix what you find, then `browser_reload` (or rely on hot reload) and repeat from step 3.
+8. For responsive layouts, repeat the snapshot or screenshot at several widths with `browser_resize`
+   (`preset: "mobile"`, `"tablet"`, `"desktop"`, or an exact `width` around a CSS breakpoint). Act on its
+   warnings: horizontal overflow, or a page that ignores the mobile width because it lacks
+   `<meta name="viewport" content="width=device-width, initial-scale=1">`. Finish with `preset: "reset"`.
+9. Fix what you find, then `browser_reload` (or rely on hot reload) and repeat from step 3.
 
 ## Tips
 
@@ -35,6 +39,7 @@ without it the IDE may not know which project's browser to use.
 - `browser_evaluate` runs a JavaScript expression and returns JSON — useful for computed styles, element
   sizes, app state or `localStorage`. Wrap statements in an IIFE: `(() => { ...; return x; })()`.
 - Bare hosts such as `localhost:3000` are opened as `http://`.
+- A `browser_resize` size stays in effect across navigations; tool results show the active `Viewport:`.
 - The network list restarts at each `browser_navigate`; the console keeps recent history across pages.
   Pass `clear: true` to `browser_console_messages` to start fresh before reproducing an issue.
 - Each tool call must finish within about 30 seconds; for slow pages, navigate first, then `browser_wait_for`.

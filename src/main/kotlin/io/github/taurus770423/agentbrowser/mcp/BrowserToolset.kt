@@ -56,6 +56,25 @@ class BrowserToolset : McpToolset {
     @McpDescription("Reloads the current page in the Agent Browser, e.g. after changing code without hot reload.")
     suspend fun browser_reload(): String = withBrowser { it.reload() }
 
+    @McpTool(name = "browser_resize")
+    @McpDescription("""
+        |Sets the page viewport size to check responsive layouts at different widths, like DevTools device mode.
+        |Give a preset (mobile 375x812, tablet 768x1024, laptop 1366x768, desktop 1920x1080) or an exact width
+        |(and optionally height) in CSS pixels; "reset" makes the page fit the tool window again.
+        |The size stays in effect across navigations until changed. Returns the size the page now reports and
+        |warns about horizontal overflow. Follow with browser_snapshot or browser_take_screenshot.
+    """)
+    suspend fun browser_resize(
+        @McpDescription("Viewport width in CSS pixels, e.g. 375, 768, 1280.")
+        width: Int? = null,
+        @McpDescription("Viewport height in CSS pixels. Defaults to the preset's or the current height.")
+        height: Int? = null,
+        @McpDescription("mobile, tablet, laptop, desktop, or reset.")
+        preset: String? = null,
+        @McpDescription("Emulate a mobile device (mobile viewport rules and touch). Defaults to the preset's value, else false.")
+        mobile: Boolean? = null,
+    ): String = withBrowser { it.resize(width, height, preset, mobile) }
+
     @McpTool(name = "browser_snapshot")
     @McpDescription("""
         |Returns a compact text outline of the visible page: landmarks, headings, text, and interactive elements

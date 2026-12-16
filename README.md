@@ -81,6 +81,7 @@ Claude Code ──MCP──▶ IntelliJ 內建 MCP Server ──▶ BrowserTools
 |---|---|
 | `browser_navigate` | 開啟網址並等待載入 |
 | `browser_navigate_back` / `browser_reload` | 上一頁 / 重新整理 |
+| `browser_resize` | 調整 viewport 寬高（mobile / tablet / laptop / desktop 預設或指定寬度），檢查 RWD；會警告水平溢出與缺少 viewport meta |
 | `browser_snapshot` | 頁面文字大綱（含 `[ref=eN]`），讀頁面優先用這個 |
 | `browser_click` / `browser_type` / `browser_select_option` / `browser_press_key` | 互動（真實滑鼠/鍵盤事件） |
 | `browser_evaluate` | 在頁面執行 JS 並回傳 JSON |

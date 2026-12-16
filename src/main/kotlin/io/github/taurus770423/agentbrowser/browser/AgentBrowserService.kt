@@ -44,6 +44,10 @@ class AgentBrowserService(private val project: Project) : Disposable {
 
     private var browser: JBCefBrowser? = null
     private var session: CdpSession? = null
+
+    /** Emulated viewport set by [resize]; null means the page fills the tool window. */
+    @Volatile
+    private var viewport: Viewport? = null
     private val sessionMutex = Mutex()
     private val statusListeners = CopyOnWriteArrayList<(String) -> Unit>()
 
@@ -89,6 +93,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
                     for (domain in listOf("Page", "Runtime", "Network", "Log")) {
                         candidate.call("$domain.enable")
                     }
+                    viewport?.let { applyViewport(candidate, it) }
                     session = candidate
                     return candidate
                 }
@@ -125,6 +130,86 @@ class AgentBrowserService(private val project: Project) : Disposable {
         delay(300)
         waitForLoad()
         return pageSummary()
+    }
+
+    /**
+     * Emulates a viewport of the given size (CSS pixels), or clears the emulation when [preset] is "reset".
+     * The setting stays in effect across navigations until changed or reset.
+     */
+    suspend fun resize(width: Int?, height: Int?, preset: String?, mobile: Boolean?): String {
+        val s = session()
+        val presetKey = preset?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (presetKey == "reset" || presetKey == "fit") {
+            status("resize: fit tool window")
+            viewport = null
+            s.call("Emulation.clearDeviceMetricsOverride")
+            s.call("Emulation.setTouchEmulationEnabled", buildJsonObject { put("enabled", false) })
+            delay(200)
+            return "Viewport reset to fit the tool window.\n" + measuredViewport()
+        }
+
+        val base = when (presetKey) {
+            null -> null
+            else -> PRESETS[presetKey]
+                ?: throw CdpException("Unknown preset \"$preset\". Use one of: ${PRESETS.keys.joinToString()}, reset.")
+        }
+        if (base == null && width == null) {
+            throw CdpException("Give a width (and optionally height), or a preset: ${PRESETS.keys.joinToString()}, reset.")
+        }
+        val currentHeight = viewport?.height
+            ?: evaluateValue("window.innerHeight")?.jsonPrimitive?.doubleOrNull?.toInt()
+            ?: 800
+        val target = Viewport(
+            width = (width ?: base?.width ?: 0).coerceIn(MIN_SIZE, MAX_WIDTH),
+            height = (height ?: base?.height ?: currentHeight).coerceIn(MIN_SIZE, MAX_HEIGHT),
+            mobile = mobile ?: base?.mobile ?: false,
+        )
+        status("resize ${target.describe()}")
+        applyViewport(s, target)
+        viewport = target
+        delay(200)
+        return "Viewport set to ${target.describe()}.\n" + measuredViewport(target)
+    }
+
+    private suspend fun applyViewport(s: CdpSession, vp: Viewport) {
+        s.call("Emulation.setDeviceMetricsOverride", buildJsonObject {
+            put("width", vp.width)
+            put("height", vp.height)
+            put("deviceScaleFactor", 0)
+            put("mobile", vp.mobile)
+        })
+        s.call("Emulation.setTouchEmulationEnabled", buildJsonObject {
+            put("enabled", vp.mobile)
+            if (vp.mobile) put("maxTouchPoints", 5)
+        })
+    }
+
+    private suspend fun measuredViewport(target: Viewport? = null): String {
+        val m = evaluateValue(
+            "({w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio, " +
+                "sw: document.documentElement.scrollWidth, " +
+                "meta: !!document.querySelector('meta[name=viewport]')})"
+        ) as? JsonObject ?: return ""
+        val w = m["w"]?.jsonPrimitive?.doubleOrNull?.toInt()
+        val scrollWidth = m["sw"]?.jsonPrimitive?.doubleOrNull?.toInt()
+        val hasViewportMeta = m["meta"]?.jsonPrimitive?.contentOrNull == "true"
+        val notes = buildString {
+            if (target != null && target.mobile && w != null && w > target.width + 1) {
+                append("\nWarning: the page lays out ${w}px wide instead of ${target.width}px")
+                if (!hasViewportMeta) {
+                    append(" because it has no <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">;")
+                    append(" mobile browsers render such pages zoomed out, so responsive CSS breakpoints do not apply.")
+                }
+                else {
+                    append(", so content is probably wider than the screen; check the viewport meta tag and fixed widths.")
+                }
+            }
+            if (w != null && scrollWidth != null && scrollWidth > w) {
+                append("\nWarning: the page content is ${scrollWidth}px wide, wider than the ${w}px viewport (horizontal overflow).")
+            }
+        }
+        return "Page reports innerWidth=$w, innerHeight=${m["h"]?.jsonPrimitive?.doubleOrNull?.toInt()}, " +
+            "devicePixelRatio=${m["dpr"]?.jsonPrimitive?.contentOrNull}." + notes
     }
 
     suspend fun reload(): String {
@@ -318,7 +403,8 @@ class AgentBrowserService(private val project: Project) : Disposable {
 
     private suspend fun pageSummary(): String {
         val info = evaluateValue("({url: location.href, title: document.title})") as? JsonObject
-        return "URL: ${info?.str("url")}\nTitle: ${info?.str("title")}"
+        val vp = viewport?.let { "\nViewport: ${it.describe()}" } ?: ""
+        return "URL: ${info?.str("url")}\nTitle: ${info?.str("title")}$vp"
     }
 
     private suspend fun waitForLoad(timeoutMs: Long = 12_000, failOnTimeout: Boolean = true) {
@@ -401,12 +487,27 @@ class AgentBrowserService(private val project: Project) : Disposable {
         browser = null
     }
 
+    private data class Viewport(val width: Int, val height: Int, val mobile: Boolean) {
+        fun describe() = "${width}x$height" + if (mobile) " (mobile, touch)" else ""
+    }
+
     private data class KeyDef(val key: String, val code: String, val keyCode: Int, val text: String?)
 
     companion object {
         const val TOOL_WINDOW_ID = "Agent Browser"
 
         fun getInstance(project: Project): AgentBrowserService = project.service()
+
+        private const val MIN_SIZE = 200
+        private const val MAX_WIDTH = 3840
+        private const val MAX_HEIGHT = 4320
+
+        private val PRESETS = linkedMapOf(
+            "mobile" to Viewport(375, 812, mobile = true),
+            "tablet" to Viewport(768, 1024, mobile = true),
+            "laptop" to Viewport(1366, 768, mobile = false),
+            "desktop" to Viewport(1920, 1080, mobile = false),
+        )
 
         private val KEYS = mapOf(
             "Enter" to KeyDef("Enter", "Enter", 13, "\r"),

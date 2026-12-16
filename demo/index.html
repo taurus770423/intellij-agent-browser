@@ -2,18 +2,28 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agent Browser Demo</title>
   <style>
     body { font-family: system-ui, sans-serif; margin: 2rem; color: #222; }
     .card { border: 1px solid #ccc; border-radius: 8px; padding: 1rem; max-width: 420px; }
     #result { margin-top: 1rem; color: seagreen; }
     .hidden { display: none; }
+    /* Responsive check for browser_resize: one of these two lines is visible. */
+    .narrow-only { display: none; }
+    @media (max-width: 600px) {
+      body { margin: 1rem; }
+      .wide-only { display: none; }
+      .narrow-only { display: block; }
+    }
   </style>
 </head>
 <body>
 <header><h1>Agent Browser Demo</h1></header>
 <main>
   <p>A small page for trying the Agent Browser tools.</p>
+  <p class="wide-only">Layout: wide (more than 600px)</p>
+  <p class="narrow-only">Layout: narrow (600px or less)</p>
   <form class="card" id="form">
     <label for="name">Name</label>
     <input id="name" placeholder="Your name">
