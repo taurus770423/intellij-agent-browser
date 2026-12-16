@@ -122,6 +122,20 @@ $env:JAVA_HOME = "$HOME\scoop\apps\temurin25-jdk\current"
    `powershell -ExecutionPolicy Bypass -File scripts\install-plugin.ps1`（會取代舊版 `agent-browser` 資料夾），再開 IDE。
 3. 連上 Claude Code 的步驟同[安裝](#3-讓-claude-code-連上-ide)第 3 步。
 
+### 發佈新版本
+
+GitHub Actions（[`.github/workflows/build.yml`](.github/workflows/build.yml)）會在每次 push 與 pull request 時建置外掛，
+並把 zip 存成 workflow artifact。推送 `v*` tag 時會再建立 GitHub Release 並附上 zip：
+
+1. 修改 `build.gradle.kts` 的 `version`（例如 `0.2.0`），commit 並 push。
+2. 打 tag 並推送，tag 必須是 `v` 加上版本號，不一致時發佈會失敗：
+   ```powershell
+   git tag -a v0.2.0 -m "Agent Browser 0.2.0"; git push origin v0.2.0
+   ```
+
+Release 說明由 [`.github/release-notes.md`](.github/release-notes.md) 的安裝步驟，加上 GitHub 自動產生的變更清單組成。
+CI 上沒有本機的 IntelliJ，會改為下載 `gradle.properties` 中 `platformVersion` 指定的版本來建置。
+
 ### 工具清單與路由模式
 
 2026.3 的 MCP Server 預設用 *via router* 模式，一般工具只能透過 `execute_tool` 呼叫。

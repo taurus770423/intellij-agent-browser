@@ -17,10 +17,20 @@ kotlin {
     jvmToolchain(25)
 }
 
+// Use the IDE installed on this machine when `platformLocalPath` points to one (fast, no download);
+// otherwise, e.g. on CI, download IntelliJ IDEA `platformVersion`.
+val localIde = providers.gradleProperty("platformLocalPath").orNull
+    ?.let { file(it) }
+    ?.takeIf { it.isDirectory }
+
 dependencies {
     intellijPlatform {
-        // Build and run against the IDE installed on this machine (see gradle.properties).
-        local(providers.gradleProperty("platformLocalPath"))
+        if (localIde != null) {
+            local(localIde)
+        }
+        else {
+            intellijIdea(providers.gradleProperty("platformVersion"))
+        }
         bundledPlugin("com.intellij.mcpServer")
         bundledPlugin("com.intellij.modules.jcef")
     }
