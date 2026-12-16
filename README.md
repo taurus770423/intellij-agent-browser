@@ -70,6 +70,8 @@ $env:JAVA_HOME = "$HOME\scoop\apps\temurin25-jdk\current"
 
 1. `.\gradlew.bat buildPlugin`
 2. IntelliJ → **Settings → Plugins → ⚙ → Install Plugin from Disk…**，選 `build/distributions/agent-browser-0.1.0.zip`，重啟 IDE。
+   或者：用 **File → Exit** 關閉 IntelliJ，在 IntelliJ 以外的終端機執行
+   `powershell -ExecutionPolicy Bypass -File scripts\install-plugin.ps1`（會取代舊版 `agent-browser` 資料夾），再開 IDE。
 3. **Settings → Tools → MCP Server**：啟用 MCP Server，並用 *Auto-Configure* 把 Claude Code 接上（已接過就不用再做）。
 4. 在 IntelliJ 終端機啟動 `claude`，請它「用 browser_navigate 打開 http://localhost:5173 並檢查畫面」。
    第一次呼叫時右側會自動打開 **Agent Browser** Tool Window。
