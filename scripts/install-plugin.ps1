@@ -11,7 +11,8 @@
   .\scripts\install-plugin.ps1 -PluginsDir "$env:APPDATA\JetBrains\IntelliJIdea2026.3\plugins"
 #>
 param(
-    [string]$Zip = (Join-Path $PSScriptRoot '..\build\distributions\agent-browser-0.1.0.zip'),
+    # Defaults to the newest zip in build/distributions.
+    [string]$Zip,
     [string]$PluginsDir
 )
 
@@ -21,7 +22,12 @@ if (Get-Process idea64 -ErrorAction SilentlyContinue) {
     throw 'IntelliJ IDEA is still running. Close it with File > Exit, then run this script again.'
 }
 
-if (-not (Test-Path $Zip)) {
+if (-not $Zip) {
+    $Zip = Get-ChildItem (Join-Path $PSScriptRoot '..\build\distributions') -Filter 'agent-browser-*.zip' -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
+
+if (-not $Zip -or -not (Test-Path $Zip)) {
     throw "Plugin zip not found: $Zip. Build it first with .\gradlew.bat buildPlugin"
 }
 

@@ -100,7 +100,7 @@ Claude Code ──MCP──▶ IntelliJ 內建 MCP Server ──▶ BrowserTools
 ```powershell
 $env:JAVA_HOME = "$HOME\scoop\apps\temurin25-jdk\current"
 .\gradlew.bat runIde        # 開沙盒 IDE，並自動開啟 demo/ 專案
-.\gradlew.bat buildPlugin   # 產出 build/distributions/agent-browser-0.1.0.zip
+.\gradlew.bat buildPlugin   # 產出 build/distributions/agent-browser-<版本>.zip
 ```
 
 沙盒 IDE 第一次啟動時，到 **Settings → Tools → MCP Server** 勾選 *Enable MCP Server*
@@ -117,7 +117,7 @@ $env:JAVA_HOME = "$HOME\scoop\apps\temurin25-jdk\current"
 ### 安裝自己建置的版本
 
 1. `.\gradlew.bat buildPlugin`
-2. 用 **Install Plugin from Disk…** 安裝 `build/distributions/agent-browser-0.1.0.zip`，重啟 IDE。
+2. 用 **Install Plugin from Disk…** 安裝 `build/distributions/agent-browser-<版本>.zip`，重啟 IDE。
    或者：用 **File → Exit** 關閉 IntelliJ，在 IntelliJ 以外的終端機執行
    `powershell -ExecutionPolicy Bypass -File scripts\install-plugin.ps1`（會取代舊版 `agent-browser` 資料夾），再開 IDE。
 3. 連上 Claude Code 的步驟同[安裝](#3-讓-claude-code-連上-ide)第 3 步。
