@@ -1,5 +1,11 @@
 # Agent Browser（IntelliJ 外掛）
 
+[![Release](https://img.shields.io/github/v/release/taurus770423/intellij-agent-browser)](https://github.com/taurus770423/intellij-agent-browser/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/taurus770423/intellij-agent-browser/total)](https://github.com/taurus770423/intellij-agent-browser/releases)
+[![License: MIT](https://img.shields.io/github/license/taurus770423/intellij-agent-browser)](LICENSE)
+[![IntelliJ IDEA 2026.3+](https://img.shields.io/badge/IntelliJ%20IDEA-2026.3%2B-000000?logo=intellijidea)](https://www.jetbrains.com/idea/)
+[![MCP](https://img.shields.io/badge/MCP-tools-blue)](https://modelcontextprotocol.io/)
+
 在 IntelliJ 裡放一個內嵌 Chromium（JCEF）瀏覽器的 Tool Window，並透過 **IntelliJ 內建的 MCP Server**
 把瀏覽器操作開放給 Claude Code 等 agent，用來驗證前端開發成果（類似 Claude Code Desktop 的瀏覽器面板）。
 
@@ -152,3 +158,7 @@ New-Item -ItemType Directory -Force "$HOME\.claude\skills\agent-browser" | Out-N
 
 `demo/index.html` 是測試頁：表單、下拉選單、勾選框、會丟錯的按鈕、會失敗的請求。
 在 Agent Browser 網址列輸入 `file:///.../demo/index.html`，或請 agent 打開它。
+
+## 授權
+
+以 [MIT License](LICENSE) 授權。
