@@ -81,7 +81,7 @@ Claude Code ──MCP──▶ IntelliJ 內建 MCP Server ──▶ BrowserTools
 |---|---|
 | `browser_status` | 外掛版本、目前頁面、viewport／媒體模擬、截圖資料夾、最近的對話框；不會開啟瀏覽器 |
 | `browser_navigate` | 開啟網址並等待載入 |
-| `browser_navigate_back` / `browser_reload` | 上一頁 / 重新整理 |
+| `browser_navigate_back` / `browser_reload` | 上一頁 / 重新整理（`ignoreCache: true` 略過快取，等同 Ctrl+F5） |
 | `browser_resize` | 調整 viewport 寬高（mobile / tablet / laptop / desktop 預設或指定寬度），檢查 RWD；會警告水平溢出與缺少 viewport meta |
 | `browser_emulate_media` | 模擬 `prefers-color-scheme`（light / dark）、`prefers-reduced-motion`（reduce）與 print 媒體；未指定時使用設定中的預設配色（淺色） |
 | `browser_snapshot` | 頁面文字大綱（含 `[ref=eN]`），讀頁面優先用這個 |
@@ -91,7 +91,7 @@ Claude Code ──MCP──▶ IntelliJ 內建 MCP Server ──▶ BrowserTools
 | `browser_take_screenshot` | 截圖存成 PNG（可視範圍、整頁，或用 `ref` 只截單一元素），回傳路徑讓 agent 讀檔查看 |
 | `browser_wait_for` | 等文字出現/消失、等網路閒置（`networkIdle`，500ms 內沒有請求）或等幾秒 |
 | `browser_console_messages` | console、未捕捉例外、瀏覽器 log |
-| `browser_network_requests` | 自上次 navigate 以來的請求與狀態碼 |
+| `browser_network_requests` | 自上次 navigate 或 reload 以來的請求與狀態碼 |
 
 > IntelliJ 2026.3 的 MCP 工具結果只支援文字，所以截圖以「存檔 + 回傳路徑」的方式提供。
 

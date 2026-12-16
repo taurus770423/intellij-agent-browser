@@ -58,8 +58,14 @@ class BrowserToolset : McpToolset {
 
     @McpTool(name = "browser_reload")
     @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
-    @McpDescription("Reloads the current page in the Agent Browser, e.g. after changing code without hot reload.")
-    suspend fun browser_reload(): String = withBrowser { it.reload() }
+    @McpDescription("""
+        |Reloads the current page in the Agent Browser, e.g. after changing code without hot reload.
+        |Pass ignoreCache to fetch every resource again (like Ctrl+F5) when the page still shows old HTML, CSS or JS.
+    """)
+    suspend fun browser_reload(
+        @McpDescription("Bypass the browser cache and fetch the page and its resources again (hard reload).")
+        ignoreCache: Boolean = false,
+    ): String = withBrowser { it.reload(ignoreCache) }
 
     @McpTool(name = "browser_status")
     @McpToolHints(readOnlyHint = McpToolHintValue.TRUE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
@@ -253,7 +259,7 @@ class BrowserToolset : McpToolset {
 
     @McpTool(name = "browser_network_requests")
     @McpToolHints(readOnlyHint = McpToolHintValue.TRUE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
-    @McpDescription("Lists network requests made since the last browser_navigate, with method, URL, status and resource type.")
+    @McpDescription("Lists network requests made since the last browser_navigate or browser_reload, with method, URL, status and resource type.")
     suspend fun browser_network_requests(
         @McpDescription("Only requests whose URL contains this text.")
         urlFilter: String? = null,

@@ -35,7 +35,8 @@ without it the IDE may not know which project's browser to use.
 9. For themes and accessibility, check `browser_emulate_media` with `colorScheme: "dark"` (and `"light"`) and
    `reducedMotion: "reduce"`; finish with `reset: true`. Pages start in the light scheme (a setting the user
    can change), not the IDE's theme, so a dark-mode bug only shows when you emulate dark.
-10. Fix what you find, then `browser_reload` (or rely on hot reload) and repeat from step 3.
+10. Fix what you find, then `browser_reload` (or rely on hot reload) and repeat from step 3. If the page still
+    shows the old version, the browser used its cache: `browser_reload` with `ignoreCache: true`.
 
 ## Tips
 
@@ -54,7 +55,7 @@ without it the IDE may not know which project's browser to use.
 - Bare hosts such as `localhost:3000` are opened as `http://`.
 - `browser_resize` and `browser_emulate_media` stay in effect across navigations; tool results show the
   active `Viewport:` and `Media:`.
-- The network list restarts at each `browser_navigate`; the console keeps recent history across pages.
+- The network list restarts at each `browser_navigate` and `browser_reload`; the console keeps recent history across pages.
   Pass `clear: true` to `browser_console_messages` to start fresh before reproducing an issue.
 - Each tool call must finish within about 30 seconds; for slow pages, navigate first, then `browser_wait_for`.
 

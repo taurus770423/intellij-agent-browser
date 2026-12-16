@@ -358,10 +358,12 @@ class AgentBrowserService(private val project: Project) : Disposable {
         return if (dialogs.isEmpty()) "No dialogs so far." else "Recent dialogs:\n" + dialogs.joinToString("\n") { "- " + it.removePrefix(DIALOG_PREFIX).trim() }
     }
 
-    suspend fun reload(): String {
-        status("reload")
+    suspend fun reload(ignoreCache: Boolean = false): String {
+        status(if (ignoreCache) "reload (ignore cache)" else "reload")
         session()
-        currentBrowser().cefBrowser.reload()
+        events.clearNetwork()
+        val cef = currentBrowser().cefBrowser
+        if (ignoreCache) cef.reloadIgnoreCache() else cef.reload()
         delay(300)
         waitForLoad()
         return pageSummary()
