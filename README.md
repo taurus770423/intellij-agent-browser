@@ -3,6 +3,51 @@
 在 IntelliJ 裡放一個內嵌 Chromium（JCEF）瀏覽器的 Tool Window，並透過 **IntelliJ 內建的 MCP Server**
 把瀏覽器操作開放給 Claude Code 等 agent，用來驗證前端開發成果（類似 Claude Code Desktop 的瀏覽器面板）。
 
+## 安裝（從 Release 下載）
+
+需要 **IntelliJ IDEA 2026.3（build 263）以上**，以及 Claude Code CLI。
+
+### 1. 下載外掛
+
+到 [Releases](https://github.com/taurus770423/intellij-agent-browser/releases/latest) 下載 `agent-browser-<版本>.zip`。
+**不要解壓縮**，IntelliJ 直接安裝 zip。
+
+已安裝 GitHub CLI 的話，也可以這樣下載到目前資料夾：
+
+```powershell
+gh release download --repo taurus770423/intellij-agent-browser --pattern "agent-browser-*.zip"
+```
+
+### 2. 安裝到 IntelliJ
+
+1. **Settings → Plugins → ⚙ → Install Plugin from Disk…**，選剛下載的 zip。
+2. 用 **File → Exit** 完整關閉 IntelliJ 再打開（只關專案視窗不算重啟）。
+3. 確認 **Settings → Plugins → Installed** 裡有 **Agent Browser**。
+
+更新版本時做法相同：直接安裝新的 zip，IntelliJ 會取代舊版，然後重啟。
+
+### 3. 讓 Claude Code 連上 IDE
+
+1. **Settings → Tools → MCP Server**：勾選 **Enable MCP Server**。
+2. 在同一頁對 Claude Code 按 **Auto-Configure**（已設定過就不用再做）。
+3. 在 IntelliJ 終端機開新的 `claude`，輸入 `/mcp`，確認 IDE 的 MCP server 已連線，且有 `browser_navigate` 等工具。
+
+### 4. 安裝 skill（建議）
+
+讓 Claude Code 在改完前端程式後主動用 Agent Browser 驗證（說明見[下方](#讓-agent-主動使用skill)）：
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.claude\skills\agent-browser" | Out-Null; Invoke-WebRequest "https://raw.githubusercontent.com/taurus770423/intellij-agent-browser/master/skills/agent-browser/SKILL.md" -OutFile "$HOME\.claude\skills\agent-browser\SKILL.md"
+```
+
+### 5. 試用
+
+啟動前端 dev server，請 Claude「打開 http://localhost:5173 檢查畫面」。
+第一次呼叫時，IDE 右側會自動打開 **Agent Browser** Tool Window。
+
+**看不到 `browser_*` 工具？** 通常是 IDE 沒有完整重啟，或 `claude` 在 IDE 啟動前就開了：用 `/mcp` 重新連線或重開 `claude`。
+連線出現 `ECONNREFUSED` 表示 IDE 沒開或 MCP Server 沒啟用。
+
 ## 架構
 
 ```
@@ -40,14 +85,11 @@ Claude Code ──MCP──▶ IntelliJ 內建 MCP Server ──▶ BrowserTools
 
 > IntelliJ 2026.3 的 MCP 工具結果只支援文字，所以截圖以「存檔 + 回傳路徑」的方式提供。
 
-## 需求
-
-- IntelliJ IDEA 2026.3（build 263）以上，內建 MCP Server 外掛與 JCEF
-- JDK 25（建置用）
-
-`gradle.properties` 的 `platformLocalPath` 指向本機安裝的 IDE，編譯與 `runIde` 都直接使用它，不用另外下載 IDE。
-
 ## 開發
+
+需要 JDK 25，以及本機安裝的 IntelliJ IDEA 2026.3 以上。
+`gradle.properties` 的 `platformLocalPath` 指向本機安裝的 IDE，編譯與 `runIde` 都直接使用它，不用另外下載 IDE；
+在其他電腦建置前，請先把它改成該電腦的 IntelliJ 安裝路徑。
 
 ```powershell
 $env:JAVA_HOME = "$HOME\scoop\apps\temurin25-jdk\current"
@@ -66,15 +108,13 @@ $env:JAVA_HOME = "$HOME\scoop\apps\temurin25-jdk\current"
 </application>
 ```
 
-## 安裝到日常使用的 IDE
+### 安裝自己建置的版本
 
 1. `.\gradlew.bat buildPlugin`
-2. IntelliJ → **Settings → Plugins → ⚙ → Install Plugin from Disk…**，選 `build/distributions/agent-browser-0.1.0.zip`，重啟 IDE。
+2. 用 **Install Plugin from Disk…** 安裝 `build/distributions/agent-browser-0.1.0.zip`，重啟 IDE。
    或者：用 **File → Exit** 關閉 IntelliJ，在 IntelliJ 以外的終端機執行
    `powershell -ExecutionPolicy Bypass -File scripts\install-plugin.ps1`（會取代舊版 `agent-browser` 資料夾），再開 IDE。
-3. **Settings → Tools → MCP Server**：啟用 MCP Server，並用 *Auto-Configure* 把 Claude Code 接上（已接過就不用再做）。
-4. 在 IntelliJ 終端機啟動 `claude`，請它「用 browser_navigate 打開 http://localhost:5173 並檢查畫面」。
-   第一次呼叫時右側會自動打開 **Agent Browser** Tool Window。
+3. 連上 Claude Code 的步驟同[安裝](#3-讓-claude-code-連上-ide)第 3 步。
 
 ### 工具清單與路由模式
 
