@@ -82,7 +82,7 @@ Claude Code ──MCP──▶ IntelliJ 內建 MCP Server ──▶ BrowserTools
 | `browser_status` | 外掛版本、目前頁面、viewport／媒體模擬、截圖資料夾、最近的對話框；不會開啟瀏覽器 |
 | `browser_navigate` | 開啟網址並等待載入 |
 | `browser_navigate_back` / `browser_reload` | 上一頁 / 重新整理（`ignoreCache: true` 略過快取，等同 Ctrl+F5） |
-| `browser_resize` | 調整 viewport 寬高（mobile / tablet / laptop / desktop 預設或指定寬度），檢查 RWD；會警告水平溢出與缺少 viewport meta |
+| `browser_resize` | 調整 viewport 寬高（mobile / tablet / laptop / desktop 預設或指定寬度），檢查 RWD；會警告水平溢出與缺少 viewport meta。比工具視窗大時，面板會出現捲軸，截圖仍是完整尺寸 |
 | `browser_emulate_media` | 模擬 `prefers-color-scheme`（light / dark）、`prefers-reduced-motion`（reduce）與 print 媒體；未指定時使用設定中的預設配色（淺色） |
 | `browser_snapshot` | 頁面文字大綱（含 `[ref=eN]`），讀頁面優先用這個 |
 | `browser_click` / `browser_hover` / `browser_type` / `browser_select_option` / `browser_press_key` | 互動（真實滑鼠/鍵盤事件；hover 會觸發 `:hover` 樣式與 tooltip） |

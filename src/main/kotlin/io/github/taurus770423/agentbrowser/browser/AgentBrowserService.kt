@@ -12,6 +12,7 @@ import com.intellij.ui.jcef.JBCefApp
 import com.intellij.ui.jcef.JBCefBrowser
 import com.intellij.ui.jcef.JBCefBrowserBuilder
 import java.awt.Color
+import java.awt.Dimension
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -56,6 +57,19 @@ class AgentBrowserService(private val project: Project) : Disposable {
     @Volatile
     private var viewport: Viewport? = null
 
+    /**
+     * Size of the browser component, in CSS pixels; null makes it fill the tool window. The embedded browser only
+     * renders an area the size of its component (anything beyond comes out blank or tiled in screenshots, and
+     * Emulation.setDeviceMetricsOverride cannot enlarge it), so viewports are emulated by resizing the component.
+     */
+    @Volatile
+    private var renderSize: Dimension? = null
+    private val renderSizeListeners = CopyOnWriteArrayList<(Dimension?) -> Unit>()
+
+    /** Whether a mobile Emulation.setDeviceMetricsOverride is active (clearing one that is not set never answers). */
+    @Volatile
+    private var metricsOverride = false
+
     /** CSS media the agent set with [emulateMedia]; null means none (the settings' default scheme still applies). */
     @Volatile
     private var media: MediaEmulation? = null
@@ -94,6 +108,48 @@ class AgentBrowserService(private val project: Project) : Disposable {
 
     private fun status(text: String) = statusListeners.forEach { it(text) }
 
+    /** Called on the EDT with the size the browser component should have (null: fill the tool window). */
+    fun addRenderSizeListener(parent: Disposable, listener: (Dimension?) -> Unit) {
+        renderSizeListeners += listener
+        Disposer.register(parent) { renderSizeListeners -= listener }
+        listener(renderSize)
+    }
+
+    /**
+     * Resizes the browser component and waits until the page renders at that size. Returns the size the page
+     * reports when it does not match (e.g. the tool window is hidden), or null.
+     */
+    private suspend fun setRenderSize(size: Dimension?): Dimension? {
+        val before = outerSize()
+        withContext(Dispatchers.EDT) {
+            renderSize = size
+            renderSizeListeners.forEach { it(size) }
+        }
+        // The component resizes the browser after a short debounce, so the old size can persist for a while.
+        val deadline = System.currentTimeMillis() + 5_000
+        var last: Dimension? = null
+        var stable = 0
+        while (System.currentTimeMillis() < deadline) {
+            delay(100)
+            val now = outerSize() ?: continue
+            if (size != null && now == size) return null
+            stable = if (now == last) stable + 1 else 0
+            last = now
+            // Filling the tool window: wait until the size has changed and settled.
+            if (size == null && now != before && stable >= 3) return null
+        }
+        return if (size != null) last else null
+    }
+
+    /** The size the browser actually renders at; outerWidth/outerHeight are not changed by the mobile emulation. */
+    private suspend fun outerSize(): Dimension? {
+        val v = runCatching { evaluateValue("[outerWidth, outerHeight]", timeoutMs = 2_000, briefErrors = true) }.getOrNull()
+            as? kotlinx.serialization.json.JsonArray ?: return null
+        val w = v.getOrNull(0)?.jsonPrimitive?.doubleOrNull?.toInt() ?: return null
+        val h = v.getOrNull(1)?.jsonPrimitive?.doubleOrNull?.toInt() ?: return null
+        return Dimension(w, h)
+    }
+
     /** Makes the tool window visible and returns a ready CDP session. */
     private suspend fun session(): CdpSession = sessionMutex.withLock {
         val b = withContext(Dispatchers.EDT) {
@@ -124,7 +180,8 @@ class AgentBrowserService(private val project: Project) : Disposable {
                         put("source", PageScripts.DIALOGS)
                     })
                     candidate.call("Runtime.evaluate", buildJsonObject { put("expression", PageScripts.DIALOGS) })
-                    viewport?.let { applyViewport(candidate, it) }
+                    metricsOverride = false
+                    viewport?.let { applyViewportEmulation(candidate, it) }
                     applyMedia(candidate)
                     session = candidate
                     return candidate
@@ -174,9 +231,8 @@ class AgentBrowserService(private val project: Project) : Disposable {
         if (presetKey == "reset" || presetKey == "fit") {
             status("resize: fit tool window")
             viewport = null
-            s.call("Emulation.clearDeviceMetricsOverride")
-            s.call("Emulation.setTouchEmulationEnabled", buildJsonObject { put("enabled", false) })
-            delay(200)
+            applyViewportEmulation(s, null)
+            setRenderSize(null)
             return "Viewport reset to fit the tool window.\n" + measuredViewport()
         }
 
@@ -197,22 +253,33 @@ class AgentBrowserService(private val project: Project) : Disposable {
             mobile = mobile ?: base?.mobile ?: false,
         )
         status("resize ${target.describe()}")
-        applyViewport(s, target)
+        applyViewportEmulation(s, target)
         viewport = target
-        delay(200)
-        return "Viewport set to ${target.describe()}.\n" + measuredViewport(target)
+        val mismatch = setRenderSize(Dimension(target.width, target.height))
+        delay(100)
+        return "Viewport set to ${target.describe()}.\n" + measuredViewport(target) +
+            (mismatch?.let { "\nWarning: the browser renders at ${it.width}x${it.height} instead; make sure the Agent Browser tool window is open." } ?: "")
     }
 
-    private suspend fun applyViewport(s: CdpSession, vp: Viewport) {
-        s.call("Emulation.setDeviceMetricsOverride", buildJsonObject {
-            put("width", vp.width)
-            put("height", vp.height)
-            put("deviceScaleFactor", 0)
-            put("mobile", vp.mobile)
-        })
+    /** Mobile viewport rules and touch; the size itself comes from [setRenderSize] (0 keeps the real size). */
+    private suspend fun applyViewportEmulation(s: CdpSession, vp: Viewport?) {
+        val mobile = vp?.mobile == true
+        if (mobile) {
+            s.call("Emulation.setDeviceMetricsOverride", buildJsonObject {
+                put("width", 0)
+                put("height", 0)
+                put("deviceScaleFactor", 0)
+                put("mobile", true)
+            })
+            metricsOverride = true
+        }
+        else if (metricsOverride) {
+            s.call("Emulation.clearDeviceMetricsOverride", timeoutMs = 5_000)
+            metricsOverride = false
+        }
         s.call("Emulation.setTouchEmulationEnabled", buildJsonObject {
-            put("enabled", vp.mobile)
-            if (vp.mobile) put("maxTouchPoints", 5)
+            put("enabled", mobile)
+            if (mobile) put("maxTouchPoints", 5)
         })
     }
 
@@ -469,30 +536,43 @@ class AgentBrowserService(private val project: Project) : Disposable {
                     put("scale", 1)
                 })
             }
-            else if (fullPage) {
-                val metrics = s.call("Page.getLayoutMetrics")
-                val size = (metrics["cssContentSize"] ?: metrics["contentSize"]) as? JsonObject
-                val width = size?.get("width")?.jsonPrimitive?.doubleOrNull
-                val height = size?.get("height")?.jsonPrimitive?.doubleOrNull
-                if (width != null && height != null) {
-                    put("captureBeyondViewport", true)
-                    put("clip", buildJsonObject {
-                        put("x", 0); put("y", 0)
-                        put("width", width); put("height", minOf(height, 16_000.0))
-                        put("scale", 1)
-                    })
-                }
+        }
+        // Full page: make the browser as tall as the page for the capture (as Puppeteer does), then restore it.
+        var truncatedAt: Int? = null
+        val restore = if (fullPage && box == null) {
+            val current = outerSize()
+            val contentHeight = evaluateValue("Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)")
+                ?.jsonPrimitive?.doubleOrNull?.toInt()
+            if (current != null && contentHeight != null && contentHeight > current.height) {
+                val height = minOf(contentHeight, MAX_FULL_PAGE_HEIGHT)
+                if (contentHeight > height) truncatedAt = height
+                val previous = renderSize
+                val scroll = evaluateValue("[scrollX, scrollY]") as? kotlinx.serialization.json.JsonArray
+                setRenderSize(Dimension(current.width, height))
+                syncCanvas()
+                scroll to previous
+            }
+            else null
+        }
+        else null
+        val data = try {
+            s.call("Page.captureScreenshot", params, timeoutMs = 25_000).str("data")
+                ?: throw CdpException("Screenshot returned no data")
+        }
+        finally {
+            if (restore != null) {
+                setRenderSize(restore.second)
+                restore.first?.let { runCatching { evaluateValue("window.scrollTo(${it[0]}, ${it[1]})", briefErrors = true) } }
             }
         }
-        val data = s.call("Page.captureScreenshot", params, timeoutMs = 25_000).str("data")
-            ?: throw CdpException("Screenshot returned no data")
         val bytes = flattenScreenshot(Base64.getDecoder().decode(data))
         val dir = screenshotDir()
         Files.createDirectories(dir)
         pruneScreenshots(dir)
         val file = dir.resolve("screenshot-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")) + ".png")
         Files.write(file, bytes)
-        val what = box?.let { "${it.str("target")} [ref=$ref] on " } ?: ""
+        val what = (box?.let { "${it.str("target")} [ref=$ref] on " } ?: "") +
+            (truncatedAt?.let { "the first ${it}px of " } ?: "")
         return "Saved screenshot of $what${currentUrl()} to:\n$file\n\n" +
             "Open this PNG file with your file-reading tool to view it. Screenshots are kept outside the project, " +
             "in ${screenshotDir()}; only the newest $MAX_SCREENSHOTS are kept."
@@ -765,6 +845,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
         fun getInstance(project: Project): AgentBrowserService = project.service()
 
         private const val MAX_SCREENSHOTS = 50
+        private const val MAX_FULL_PAGE_HEIGHT = 10_000
         private const val DIALOG_PREFIX = "[dialog]"
         private const val NETWORK_IDLE_MS = 500L
         private const val MIN_SIZE = 200

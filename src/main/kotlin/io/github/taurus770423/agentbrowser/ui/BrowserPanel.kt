@@ -17,7 +17,13 @@ import io.github.taurus770423.agentbrowser.browser.AgentBrowserService
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.handler.CefDisplayHandlerAdapter
+import com.intellij.ui.components.JBScrollPane
 import java.awt.BorderLayout
+import java.awt.Dimension
+import java.awt.Rectangle
+import javax.swing.JComponent
+import javax.swing.Scrollable
+import javax.swing.SwingConstants
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import javax.swing.JPanel
@@ -60,7 +66,7 @@ class BrowserPanel(
         }
 
         add(top, BorderLayout.NORTH)
-        add(browser.component, BorderLayout.CENTER)
+        add(browserHost(service, parentDisposable), BorderLayout.CENTER)
         add(statusLabel, BorderLayout.SOUTH)
 
         browser.jbCefClient.addDisplayHandler(object : CefDisplayHandlerAdapter() {
@@ -75,6 +81,36 @@ class BrowserPanel(
                 statusLabel.text = "Agent [${LocalTime.now().format(time)}]: $text"
             }
         }
+    }
+
+    /**
+     * Holds the browser at the size an agent asked for with browser_resize, with scroll bars when it is larger
+     * than the tool window, or fills the tool window when no size is set.
+     */
+    private fun browserHost(service: AgentBrowserService, parentDisposable: Disposable): JComponent {
+        val host = object : JPanel(BorderLayout()), Scrollable {
+            var fixedSize: Dimension? = null
+            // The scroll pane gives the view a border that keeps it clear of the scroll bars; add it back.
+            override fun getPreferredSize(): Dimension = fixedSize?.let {
+                val i = insets
+                Dimension(it.width + i.left + i.right, it.height + i.top + i.bottom)
+            } ?: super.getPreferredSize()
+            override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
+            override fun getScrollableUnitIncrement(r: Rectangle, o: Int, d: Int) = JBUI.scale(16)
+            override fun getScrollableBlockIncrement(r: Rectangle, o: Int, d: Int) =
+                if (o == SwingConstants.VERTICAL) r.height else r.width
+            override fun getScrollableTracksViewportWidth() = fixedSize == null
+            override fun getScrollableTracksViewportHeight() = fixedSize == null
+        }
+        host.add(browser.component, BorderLayout.CENTER)
+        val scroll = JBScrollPane(host).apply { border = JBUI.Borders.empty() }
+        service.addRenderSizeListener(parentDisposable) { size ->
+            host.fixedSize = size?.let { Dimension(it) }
+            host.revalidate()
+            scroll.revalidate()
+            scroll.repaint()
+        }
+        return scroll
     }
 
     private fun action(text: String, icon: javax.swing.Icon, run: () -> Unit) = object : AnAction(text, null, icon) {
