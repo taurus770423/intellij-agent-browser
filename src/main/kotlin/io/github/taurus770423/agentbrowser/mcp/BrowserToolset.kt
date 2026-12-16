@@ -156,7 +156,7 @@ class BrowserToolset : McpToolset {
     suspend fun browser_snapshot(
         @McpDescription("Maximum number of lines to return (default 400).")
         maxLines: Int = 400,
-    ): String = withBrowser { it.snapshot(maxLines.coerceIn(20, 5000)) }
+    ): String = withBrowser { it.snapshot(maxLines.coerceIn(1, 5000)) }
 
     @McpTool(name = "browser_click")
     @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
@@ -243,7 +243,7 @@ class BrowserToolset : McpToolset {
         textGone: String? = null,
         @McpDescription("Wait for network idle first (no requests in flight for 500ms).")
         networkIdle: Boolean = false,
-        @McpDescription("Timeout in seconds when waiting for text or network idle (default 10), or the time to wait if nothing else is given.")
+        @McpDescription("Timeout in seconds for the whole wait, network idle and text together (default 10), or the time to wait if nothing else is given.")
         seconds: Double? = null,
     ): String = withBrowser { it.waitFor(text, textGone, seconds, networkIdle) }
 

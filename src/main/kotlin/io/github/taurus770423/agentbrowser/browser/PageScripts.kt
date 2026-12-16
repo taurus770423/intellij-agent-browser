@@ -107,6 +107,8 @@ if (!window.__agentBrowser) {
     function snapshot(maxLines) {
       const lines = [];
       let truncated = false;
+      let hiddenRefs = 0;
+      // Past the limit the walk goes on without output, so elements left out still get refs that work.
       const emit = (depth, line) => {
         if (lines.length >= maxLines) { truncated = true; return false; }
         lines.push('  '.repeat(depth) + '- ' + line);
@@ -114,7 +116,7 @@ if (!window.__agentBrowser) {
       };
 
       function walk(el, depth) {
-        if (truncated || SKIP.has(el.tagName.toUpperCase())) return;
+        if (SKIP.has(el.tagName.toUpperCase())) return;
         if (el.getAttribute('aria-hidden') === 'true') return;
         if (!visible(el)) return;
         const r = role(el);
@@ -142,14 +144,14 @@ if (!window.__agentBrowser) {
           if (el.disabled || el.getAttribute('aria-disabled') === 'true') line += ' [disabled]';
           if (document.activeElement === el) line += ' [focused]';
           if (isInteractive || r === 'img') line += ' [ref=' + refFor(el) + ']';
-          if (!emit(depth, line)) return;
+          if (!emit(depth, line) && isInteractive) hiddenRefs++;
           childDepth = depth + 1;
           // Leaf-like controls: their text is already in the name.
           if (isInteractive && !['dialog','form','list','listbox','table','navigation','main'].includes(r) &&
               el.tagName !== 'SELECT' && !el.querySelector('a[href],button,input,select,textarea,[role=button],[role=link]')) return;
         } else {
           const text = ownText(el);
-          if (text && !emit(depth, 'text: ' + text)) return;
+          if (text) emit(depth, 'text: ' + text);
         }
 
         const children = el.shadowRoot ? [...el.shadowRoot.children, ...el.children] : [...el.children];
@@ -158,7 +160,10 @@ if (!window.__agentBrowser) {
 
       refs.clear();
       walk(document.body || document.documentElement, 0);
-      if (truncated) lines.push('… (truncated at ' + maxLines + ' lines)');
+      if (truncated) {
+        lines.push('… (truncated at ' + maxLines + ' lines' +
+          (hiddenRefs ? '; ' + hiddenRefs + ' more interactive elements not shown: raise maxLines to see them' : '') + ')');
+      }
       return lines.join('\n');
     }
 
@@ -254,7 +259,7 @@ if (!window.__agentBrowser) {
             '[dialog] ' + type + ' "' + String(message ?? '').slice(0, 200) + '" -> ' + outcome + (byDefault ? ' (default)' : ''));
           window.alert = function (message) {
             const r = take();
-            log('alert', message, 'accepted', !r);
+            log('alert', message, r && !r.accept ? 'closed with OK (an alert has no Cancel)' : 'closed with OK', !r);
           };
           window.confirm = function (message) {
             const r = take();

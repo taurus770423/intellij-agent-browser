@@ -348,7 +348,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
             promptText?.let { put("text", it) }
         }
         evaluateValue("window.__agentBrowserNextDialog = $response, true", briefErrors = true)
-        return "The next dialog in this page will be ${if (accept) "accepted" else "dismissed"}" +
+        return "The next dialog in this page will be ${if (accept) "accepted" else "dismissed (an alert can only be closed with OK)"}" +
             (promptText?.let { " with prompt text \"$it\"" } ?: "") + ". Now trigger it (e.g. with browser_click).\n" +
             recentDialogsText()
     }
@@ -595,6 +595,8 @@ class AgentBrowserService(private val project: Project) : Disposable {
 
     suspend fun waitFor(text: String?, textGone: String?, seconds: Double?, networkIdle: Boolean = false): String {
         status("wait")
+        // One time limit covers both the network idle wait and the text wait.
+        val deadline = System.currentTimeMillis() + ((seconds ?: 10.0) * 1000).toLong()
         if (networkIdle) {
             session()
             val timeoutMs = ((seconds ?: 10.0) * 1000).toLong()
@@ -616,6 +618,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
             return "Waited ${seconds ?: 1.0}s"
         }
         val timeoutMs = ((seconds ?: 10.0) * 1000).toLong()
+        val remainingMs = (deadline - System.currentTimeMillis()).coerceAtLeast(1)
         val check = buildString {
             append("(() => { const t = document.body ? document.body.innerText : ''; return ")
             val parts = mutableListOf<String>()
@@ -624,7 +627,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
             append(parts.joinToString(" && ")).append("; })()")
         }
         try {
-            withTimeout(timeoutMs) {
+            withTimeout(remainingMs) {
                 while (evaluateValue(check)?.jsonPrimitive?.contentOrNull != "true") delay(200)
             }
         }
