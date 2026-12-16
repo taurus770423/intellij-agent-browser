@@ -24,6 +24,7 @@
     .scheme-dark, .motion-reduced { display: none; }
     @media (prefers-color-scheme: dark) {
       body { background: #1e1f22; color: #ddd; }
+      .tip { color: #aaa; } /* 7.1:1 on the dark background (WCAG AA needs 4.5:1) */
       .scheme-light { display: none; }
       .scheme-dark { display: inline; }
     }
