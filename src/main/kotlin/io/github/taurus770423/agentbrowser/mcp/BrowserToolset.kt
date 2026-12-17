@@ -249,11 +249,11 @@ class BrowserToolset : McpToolset {
 
     @McpTool(name = "browser_console_messages")
     @McpToolHints(readOnlyHint = McpToolHintValue.TRUE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
-    @McpDescription("Returns console messages, uncaught exceptions and browser log entries (such as failed resource loads) from the Agent Browser.")
+    @McpDescription("Returns console messages, uncaught exceptions and browser log entries (such as failed resource loads) from the Agent Browser.\nUncaught exceptions and unhandled promise rejections start with \"Uncaught\" / \"Uncaught (in promise)\", as in DevTools.")
     suspend fun browser_console_messages(
         @McpDescription("Minimum level: debug, log, info, warning or error (default: all).")
         level: String? = null,
-        @McpDescription("Clear the buffer after reading.")
+        @McpDescription("Remove the returned messages from the buffer; messages below level are kept.")
         clear: Boolean = false,
     ): String = withBrowser { it.consoleMessages(level, clear) }
 

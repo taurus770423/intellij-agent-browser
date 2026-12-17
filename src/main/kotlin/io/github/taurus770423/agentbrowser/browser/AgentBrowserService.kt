@@ -641,12 +641,16 @@ class AgentBrowserService(private val project: Project) : Disposable {
     fun consoleMessages(level: String?, clear: Boolean): String {
         val order = listOf("debug", "log", "info", "warning", "error")
         val min = level?.lowercase()?.let { order.indexOf(it) }?.takeIf { it >= 0 } ?: 0
-        val entries = events.consoleEntries().filter { order.indexOf(it.level).coerceAtLeast(1) >= min }
-        if (clear) events.clearConsole()
-        if (entries.isEmpty()) return "No console messages."
+        val all = events.consoleEntries()
+        val entries = all.filter { order.indexOf(it.level).coerceAtLeast(1) >= min }
+        // Clearing removes only what is returned here, so messages below the requested level are not lost unseen.
+        if (clear) events.removeConsole(entries)
+        val kept = if (clear) all.size - entries.size else 0
+        val keptNote = if (kept > 0) "\n($kept lower-level messages were not shown and are kept.)" else ""
+        if (entries.isEmpty()) return "No console messages." + keptNote
         return entries.joinToString("\n") { e ->
             "[${e.level}] ${e.text}" + (e.location?.let { " ($it)" } ?: "")
-        }
+        } + keptNote
     }
 
     fun networkRequests(urlFilter: String?, onlyFailed: Boolean): String {

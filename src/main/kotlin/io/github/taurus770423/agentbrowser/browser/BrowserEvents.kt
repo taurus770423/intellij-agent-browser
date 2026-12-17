@@ -43,8 +43,7 @@ class BrowserEvents {
             "Runtime.exceptionThrown" -> {
                 val details = params["exceptionDetails"] as? JsonObject ?: return
                 val exception = details["exception"] as? JsonObject
-                val text = exception?.str("description") ?: details.str("text") ?: "Uncaught exception"
-                addConsole(ConsoleEntry("error", text, details.location()))
+                addConsole(ConsoleEntry("error", uncaughtText(details.str("text"), exception), details.location()))
             }
             "Log.entryAdded" -> {
                 val entry = params["entry"] as? JsonObject ?: return
@@ -99,6 +98,13 @@ class BrowserEvents {
 
     fun clearConsole() = synchronized(lock) { console.clear() }
 
+    /** Removes exactly these entries (by identity), keeping anything else, such as messages filtered out by level. */
+    fun removeConsole(entries: Collection<ConsoleEntry>) = synchronized(lock) {
+        val gone = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<ConsoleEntry, Boolean>())
+        gone.addAll(entries)
+        console.removeAll { it in gone }
+    }
+
     fun clearNetwork() = synchronized(lock) {
         network.clear()
         inFlight.clear()
@@ -137,11 +143,27 @@ class BrowserEvents {
             value is JsonPrimitive && value.isString -> value.content
             value != null && value !is JsonNull -> value.toString()
             obj.str("unserializableValue") != null -> obj.str("unserializableValue")!!
+            obj.str("subtype") == "error" && obj.str("description") != null -> obj.str("description")!!
             obj["preview"] is JsonObject -> formatPreview(obj["preview"] as JsonObject)
             obj.str("description") != null -> obj.str("description")!!
             obj.str("subtype") == "null" -> "null"
             else -> obj.str("type") ?: "?"
         }
+    }
+
+    /**
+     * Text for an uncaught exception, labelled as DevTools does: "Uncaught Error: ..." or "Uncaught (in promise) ...",
+     * so it can be told apart from a page calling console.error.
+     */
+    private fun uncaughtText(label: String?, exception: JsonObject?): String {
+        val description = exception?.str("description")
+            ?: exception?.let { formatRemoteObject(it) }
+            ?: return label ?: "Uncaught exception"
+        val firstLine = description.lineSequence().first()
+        // CDP's text is "Uncaught", "Uncaught (in promise)", or sometimes already that plus the message.
+        val prefix = (label ?: "").let { if (firstLine.isNotEmpty() && it.contains(firstLine)) it.substringBefore(firstLine) else it }
+            .trim().ifEmpty { "Uncaught" }
+        return if (description.startsWith(prefix)) description else "$prefix $description"
     }
 
     /** Formats a CDP ObjectPreview, e.g. {name: "a", n: 1} or [1, 2, 3]. */
