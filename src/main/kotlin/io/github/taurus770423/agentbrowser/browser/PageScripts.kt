@@ -82,6 +82,13 @@ if (!window.__agentBrowser) {
       return clean(el.innerText || el.textContent || el.title);
     }
 
+    // The title attribute is a tooltip the agent cannot see (the browser draws it outside the page), so show it
+    // whenever it says something the element's name does not.
+    function titleOf(el, shownName) {
+      const t = clean(el.getAttribute('title'), 120);
+      return t && t !== shownName ? ' [title="' + t.replace(/"/g, '\\"') + '"]' : '';
+    }
+
     function interactive(el, r) {
       if (r && INTERACTIVE_ROLES.has(r)) return true;
       if (el.hasAttribute('onclick')) return true;
@@ -128,6 +135,7 @@ if (!window.__agentBrowser) {
           // Containers are named by ARIA or their own text only, not by everything inside them.
           const n = (CONTAINERS.has(r) && !isInteractive) ? (ariaName(el) || ownText(el)) : name(el);
           if (n) line += ' "' + n.replace(/"/g, '\\"') + '"';
+          line += titleOf(el, n);
           if (r === 'heading') line += ' [level=' + el.tagName.slice(1) + ']';
           if (el.tagName === 'A' && el.getAttribute('href')) line += ' [href=' + clean(el.getAttribute('href'), 80) + ']';
           if ('value' in el && ['INPUT','TEXTAREA','SELECT'].includes(el.tagName) && !['checkbox','radio','button','submit'].includes(el.type)) {
@@ -151,7 +159,10 @@ if (!window.__agentBrowser) {
               el.tagName !== 'SELECT' && !el.querySelector('a[href],button,input,select,textarea,[role=button],[role=link]')) return;
         } else {
           const text = ownText(el);
-          if (text) emit(depth, 'text: ' + text);
+          const title = titleOf(el, text);
+          if (text) emit(depth, 'text: ' + text + title);
+          // An icon or other element with no text of its own but a tooltip.
+          else if (title) emit(depth, 'generic' + title);
         }
 
         const children = el.shadowRoot ? [...el.shadowRoot.children, ...el.children] : [...el.children];

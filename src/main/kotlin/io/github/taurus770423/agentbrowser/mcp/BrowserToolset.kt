@@ -151,7 +151,8 @@ class BrowserToolset : McpToolset {
         |Returns a compact text outline of the visible page: landmarks, headings, text, and interactive elements
         |with their state. Interactive elements carry a [ref=eN] that browser_click, browser_type and
         |browser_select_option accept. Prefer this to screenshots for reading content; refs are valid until the
-        |page changes, so take a new snapshot after navigation or large updates.
+        |page changes, so take a new snapshot after navigation or large updates. Native title tooltips, which
+        |never show in screenshots, appear as [title="..."].
     """)
     suspend fun browser_snapshot(
         @McpDescription("Maximum number of lines to return (default 400).")
