@@ -31,8 +31,13 @@ class BrowserEvents {
     private val inFlight = LinkedHashMap<String, String>()
     private var lastNetworkActivity = System.currentTimeMillis()
 
+    /** The data of an HTML5 drag the page started, caught by Input.setInterceptDrags; null until one starts. */
+    @Volatile
+    var interceptedDrag: JsonObject? = null
+
     fun onEvent(method: String, params: JsonObject) {
         when (method) {
+            "Input.dragIntercepted" -> interceptedDrag = params["data"] as? JsonObject
             "Runtime.consoleAPICalled" -> {
                 val type = params.str("type") ?: "log"
                 val args = (params["args"] as? JsonArray).orEmpty().joinToString(" ") { formatRemoteObject(it) }

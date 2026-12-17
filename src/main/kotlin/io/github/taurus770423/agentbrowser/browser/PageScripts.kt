@@ -89,9 +89,15 @@ if (!window.__agentBrowser) {
       return t && t !== shownName ? ' [title="' + t.replace(/"/g, '\\"') + '"]' : '';
     }
 
+    // Elements a drag can start from or end on, so browser_drag has refs to use. Drop targets are found from
+    // the listeners DRAG_HOOK saw being added, or from ondrop/ondragover handlers.
+    function draggable(el) { return el.getAttribute('draggable') === 'true'; }
+    function dropTarget(el) { return !!(el.__agentDrop || el.ondrop || el.ondragover); }
+
     function interactive(el, r) {
       if (r && INTERACTIVE_ROLES.has(r)) return true;
       if (el.hasAttribute('onclick')) return true;
+      if (draggable(el) || dropTarget(el)) return true;
       const tabindex = el.getAttribute('tabindex');
       if (tabindex !== null && +tabindex >= 0 && el.tagName !== 'BODY') return true;
       return false;
@@ -133,7 +139,8 @@ if (!window.__agentBrowser) {
         if (isInteractive || r) {
           let line = (r || el.tagName.toLowerCase());
           // Containers are named by ARIA or their own text only, not by everything inside them.
-          const n = (CONTAINERS.has(r) && !isInteractive) ? (ariaName(el) || ownText(el)) : name(el);
+          // So are drop zones, which hold the items dropped on them.
+          const n = ((CONTAINERS.has(r) && !isInteractive) || (!r && dropTarget(el))) ? (ariaName(el) || ownText(el)) : name(el);
           if (n) line += ' "' + n.replace(/"/g, '\\"') + '"';
           line += titleOf(el, n);
           if (r === 'heading') line += ' [level=' + el.tagName.slice(1) + ']';
@@ -151,12 +158,15 @@ if (!window.__agentBrowser) {
           if (el.getAttribute('aria-selected') === 'true') line += ' [selected]';
           if (el.disabled || el.getAttribute('aria-disabled') === 'true') line += ' [disabled]';
           if (document.activeElement === el) line += ' [focused]';
+          if (draggable(el)) line += ' [draggable]';
+          if (dropTarget(el)) line += ' [drop target]';
           if (isInteractive || r === 'img') line += ' [ref=' + refFor(el) + ']';
           if (!emit(depth, line) && isInteractive) hiddenRefs++;
           childDepth = depth + 1;
           // Leaf-like controls: their text is already in the name.
           if (isInteractive && !['dialog','form','list','listbox','table','navigation','main'].includes(r) &&
-              el.tagName !== 'SELECT' && !el.querySelector('a[href],button,input,select,textarea,[role=button],[role=link]')) return;
+              el.tagName !== 'SELECT' && !dropTarget(el) &&
+              !el.querySelector('a[href],button,input,select,textarea,[role=button],[role=link],[draggable=true]')) return;
         } else {
           const text = ownText(el);
           const title = titleOf(el, text);
@@ -201,6 +211,27 @@ if (!window.__agentBrowser) {
       return {x, y, target: describe(el), covered};
     }
 
+    // Start and end points for a drag. The start is scrolled to the center; the end is scrolled into view only if
+    // it is off-screen, and then both must still be visible, since a drag cannot scroll the page as it goes.
+    function dragPoints(from, to) {
+      const a = resolve(from), b = resolve(to);
+      if (a === b) throw new Error('The drag starts and ends on the same element');
+      a.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+      const inView = r => r.left + r.width / 2 >= 0 && r.top + r.height / 2 >= 0 &&
+        r.left + r.width / 2 <= innerWidth && r.top + r.height / 2 <= innerHeight;
+      if (!inView(b.getBoundingClientRect())) b.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
+      const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+      if (!inView(ra) || !inView(rb)) {
+        throw new Error(from + ' and ' + to + ' do not fit in the viewport together; use browser_resize for a taller viewport');
+      }
+      const at = (el, r) => {
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        return {x, y, target: describe(el), covered: hit && hit !== el && !el.contains(hit) && !hit.contains(el) ? describe(hit) : null};
+      };
+      return {from: at(a, ra), to: at(b, rb)};
+    }
+
     // Element box in document coordinates (CSS px), for clipped screenshots.
     function rect(ref) {
       const el = resolve(ref);
@@ -233,7 +264,7 @@ if (!window.__agentBrowser) {
       return matched;
     }
 
-    return {snapshot, resolve, point, rect, selectAll, selectOption, describe};
+    return {snapshot, resolve, point, dragPoints, rect, selectAll, selectOption, describe};
   })();
 }
 """.trimIndent()
@@ -243,6 +274,25 @@ if (!window.__agentBrowser) {
     fun snapshot(maxLines: Int) = call("window.__agentBrowser.snapshot($maxLines)")
 
     fun point(ref: String) = call("window.__agentBrowser.point(${js(ref)})")
+
+    fun dragPoints(from: String, to: String) = call("window.__agentBrowser.dragPoints(${js(from)}, ${js(to)})")
+
+    /**
+     * Notes which elements get drop or dragover listeners, so the snapshot can give drop zones a ref. Runs before
+     * the page's own scripts; the listeners themselves are untouched.
+     */
+    const val DRAG_HOOK = """
+        (() => {
+          if (window.__agentBrowserDragHook) return;
+          window.__agentBrowserDragHook = true;
+          const add = EventTarget.prototype.addEventListener;
+          const kinds = new Set(['drop', 'dragover', 'dragenter']);
+          EventTarget.prototype.addEventListener = function (type, listener, options) {
+            if (kinds.has(type) && this instanceof Element) this.__agentDrop = true;
+            return add.call(this, type, listener, options);
+          };
+        })()
+    """
 
     /** The CSS `Canvas` system colour for the root element: the colour Chrome paints behind the page. */
     const val CANVAS_COLOR = """

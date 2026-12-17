@@ -179,10 +179,10 @@ class AgentBrowserService(private val project: Project) : Disposable {
                     }
                     // Answer alert/confirm/prompt in the page itself: JCEF's dialog handler is not called when
                     // the browser runs out of process, and the dialogs must never block the agent.
-                    candidate.call("Page.addScriptToEvaluateOnNewDocument", buildJsonObject {
-                        put("source", PageScripts.DIALOGS)
-                    })
-                    candidate.call("Runtime.evaluate", buildJsonObject { put("expression", PageScripts.DIALOGS) })
+                    for (script in listOf(PageScripts.DIALOGS, PageScripts.DRAG_HOOK)) {
+                        candidate.call("Page.addScriptToEvaluateOnNewDocument", buildJsonObject { put("source", script) })
+                        candidate.call("Runtime.evaluate", buildJsonObject { put("expression", script) })
+                    }
                     metricsOverride = false
                     viewport?.let { applyViewportEmulation(candidate, it) }
                     applyMedia(candidate)
@@ -485,6 +485,73 @@ class AgentBrowserService(private val project: Project) : Disposable {
         }
     }
 
+    /**
+     * Drags one element onto another with the real mouse: press on the source, move to the target in steps,
+     * release. A drag the page starts with HTML5 drag and drop (draggable elements) is caught and finished with
+     * drag events at the target, since the embedded browser cannot run a native drag itself.
+     */
+    suspend fun drag(fromRef: String, toRef: String): String {
+        status("drag $fromRef to $toRef")
+        val s = session()
+        val points = evaluateValue(PageScripts.dragPoints(fromRef, toRef), briefErrors = true) as? JsonObject
+            ?: throw CdpException("Could not locate $fromRef or $toRef")
+        val from = points["from"] as JsonObject
+        val to = points["to"] as JsonObject
+        val x0 = from["x"]!!.jsonPrimitive.doubleOrNull ?: 0.0
+        val y0 = from["y"]!!.jsonPrimitive.doubleOrNull ?: 0.0
+        val x1 = to["x"]!!.jsonPrimitive.doubleOrNull ?: 0.0
+        val y1 = to["y"]!!.jsonPrimitive.doubleOrNull ?: 0.0
+
+        events.interceptedDrag = null
+        // Catch HTML5 drags for the length of this drag only, so the user's own drags in the panel still work.
+        s.send("Input.setInterceptDrags", buildJsonObject { put("enabled", true) })
+        var html5 = false
+        try {
+            s.call("Input.dispatchMouseEvent", mouse("mouseMoved", x0, y0, 0, 0))
+            s.call("Input.dispatchMouseEvent", mouse("mousePressed", x0, y0, 1, 1))
+            delay(50)
+            // Move in steps, as a hand would: libraries wait for a few pixels of movement before a drag starts,
+            // and an HTML5 drag starts on the first moves.
+            val steps = 12
+            for (i in 1..steps) {
+                val f = i.toDouble() / steps
+                s.call("Input.dispatchMouseEvent", mouse("mouseMoved", x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, 0, 1))
+                delay(16)
+                val data = events.interceptedDrag
+                if (data != null) {
+                    html5 = true
+                    val drag = { type: String -> buildJsonObject {
+                        put("type", type)
+                        put("x", x1)
+                        put("y", y1)
+                        put("data", data)
+                    } }
+                    s.call("Input.dispatchDragEvent", drag("dragEnter"))
+                    delay(16)
+                    s.call("Input.dispatchDragEvent", drag("dragOver"))
+                    delay(16)
+                    s.call("Input.dispatchDragEvent", drag("drop"))
+                    break
+                }
+            }
+        }
+        finally {
+            runCatching { s.call("Input.dispatchMouseEvent", mouse("mouseReleased", x1, y1, 1, 0)) }
+            s.send("Input.setInterceptDrags", buildJsonObject { put("enabled", false) })
+            events.interceptedDrag = null
+        }
+        delay(250)
+        waitForLoad(timeoutMs = 5_000, failOnTimeout = false)
+        return buildString {
+            append("Dragged ").append(from.str("target")).append(" [ref=").append(fromRef).append("] onto ")
+            append(to.str("target")).append(" [ref=").append(toRef).append(']')
+            append(if (html5) " (an HTML5 drag and drop)." else " (mouse and pointer events).")
+            from.str("covered")?.let { append("\nWarning: the start was covered by ").append(it).append('.') }
+            to.str("covered")?.let { append("\nWarning: the target was covered by ").append(it).append(" at the drop point.") }
+            append("\nTake a snapshot to check the result.")
+        }
+    }
+
     suspend fun type(ref: String, text: String, submit: Boolean, clear: Boolean): String {
         status("type into $ref")
         val point = evaluateValue(PageScripts.point(ref), briefErrors = true) as? JsonObject ?: throw CdpException("Could not locate $ref")
@@ -780,11 +847,12 @@ class AgentBrowserService(private val project: Project) : Disposable {
         }
     }
 
+    /** A mouse event; [buttons] 1 means the left button is held, which during a move makes it a drag. */
     private fun mouse(type: String, x: Double, y: Double, clickCount: Int, buttons: Int) = buildJsonObject {
         put("type", type)
         put("x", x)
         put("y", y)
-        put("button", if (type == "mouseMoved") "none" else "left")
+        put("button", if (type == "mouseMoved" && buttons == 0) "none" else "left")
         put("buttons", buttons)
         put("clickCount", clickCount)
     }

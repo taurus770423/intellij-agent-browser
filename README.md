@@ -86,6 +86,7 @@ Claude Code ──MCP──▶ IntelliJ 內建 MCP Server ──▶ BrowserTools
 | `browser_emulate_media` | 模擬 `prefers-color-scheme`（light / dark）、`prefers-reduced-motion`（reduce）與 print 媒體；未指定時使用設定中的預設配色（淺色） |
 | `browser_snapshot` | 頁面文字大綱（含 `[ref=eN]`），讀頁面優先用這個 |
 | `browser_click` / `browser_hover` / `browser_type` / `browser_select_option` / `browser_press_key` | 互動（真實滑鼠/鍵盤事件；hover 會觸發 `:hover` 樣式與 tooltip；按鍵支援 `Shift+Tab`、`Control+A` 等組合鍵，複製/剪下/貼上會被拒絕以保護剪貼簿） |
+| `browser_drag` | 用真實滑鼠把一個元素拖到另一個元素上；支援 HTML5 拖放（snapshot 中標示 `[draggable]`、`[drop target]`）與以滑鼠/pointer 事件實作的拖曳（排序清單等） |
 | `browser_handle_dialog` | 設定下一個 alert / confirm / prompt 要接受或取消（可填 prompt 文字） |
 | `browser_evaluate` | 在頁面執行 JS 並回傳 JSON；可在設定中停用 |
 | `browser_take_screenshot` | 截圖存成 PNG（可視範圍、整頁，或用 `ref` 只截單一元素），回傳路徑讓 agent 讀檔查看 |

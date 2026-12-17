@@ -169,6 +169,21 @@ class BrowserToolset : McpToolset {
         doubleClick: Boolean = false,
     ): String = withBrowser { it.click(ref, doubleClick) }
 
+    @McpTool(name = "browser_drag")
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    @McpDescription("""
+        |Drags one element onto another, by refs from browser_snapshot, with the real mouse: presses on the start
+        |element, moves to the target in steps and releases. Works for HTML5 drag and drop (elements marked
+        |[draggable] and [drop target] in the snapshot) and for drags built on mouse or pointer events, such as
+        |sortable lists and sliders. Both elements must fit in the viewport together. Follow with browser_snapshot.
+    """)
+    suspend fun browser_drag(
+        @McpDescription("Ref of the element to drag, e.g. e3.")
+        startRef: String,
+        @McpDescription("Ref of the element to drop it on.")
+        endRef: String,
+    ): String = withBrowser { it.drag(startRef, endRef) }
+
     @McpTool(name = "browser_type")
     @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
     @McpDescription("""

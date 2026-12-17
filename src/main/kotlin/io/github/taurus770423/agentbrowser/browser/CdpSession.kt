@@ -49,6 +49,14 @@ class CdpSession(
         return (obj["result"] as? JsonObject)?.takeIf { obj.containsKey("id") } ?: obj
     }
 
+    /**
+     * Sends a CDP command without waiting for its answer, for commands JCEF carries out but never answers (such
+     * as Input.setInterceptDrags). Commands run in the order sent, so later calls see its effect.
+     */
+    fun send(method: String, params: JsonObject = EMPTY) {
+        runCatching { client.executeDevToolsMethod(method, params.toString()) }
+    }
+
     override fun close() {
         runCatching { client.removeEventListener(listener) }
         runCatching { client.close() }
