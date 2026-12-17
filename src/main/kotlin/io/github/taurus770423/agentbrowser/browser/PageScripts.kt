@@ -196,7 +196,8 @@ if (!window.__agentBrowser) {
 
     function describe(el) {
       const r = role(el);
-      const n = CONTAINERS.has(r) ? ariaName(el) : name(el);
+      // A drop zone is named by its own text, as in the snapshot, not by the items dropped on it.
+      const n = CONTAINERS.has(r) ? ariaName(el) : (!r && dropTarget(el)) ? (ariaName(el) || ownText(el)) : name(el);
       return (r || el.tagName.toLowerCase()) + (n ? ' "' + n + '"' : '');
     }
 
