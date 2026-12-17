@@ -198,9 +198,16 @@ class BrowserToolset : McpToolset {
 
     @McpTool(name = "browser_press_key")
     @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
-    @McpDescription("Presses a key in the focused element: a single character, or Enter, Tab, Escape, Backspace, Delete, Space, ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, F1-F12.")
+    @McpDescription("""
+        |Presses a key or key combination in the focused element: a single character, a key name (Enter, Tab, Escape,
+        |Backspace, Delete, Space, ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, Insert, F1-F12), or
+        |modifiers joined with + such as Shift+Tab, Control+A, Control+Shift+K or Alt+ArrowLeft.
+        |Modifiers: Shift, Control (Ctrl), Alt, Meta (Cmd, Win). Select all, undo and redo work in text fields;
+        |clipboard shortcuts (copy, cut, paste) are refused, so use browser_type to enter text. Shortcuts the browser
+        |itself handles, such as Control+T or Control+W, have no effect in the embedded browser.
+    """)
     suspend fun browser_press_key(
-        @McpDescription("Key name or a single character.")
+        @McpDescription("Key, character or combination, e.g. Enter, a, Shift+Tab, Control+A.")
         key: String,
     ): String = withBrowser { it.pressKey(key) }
 

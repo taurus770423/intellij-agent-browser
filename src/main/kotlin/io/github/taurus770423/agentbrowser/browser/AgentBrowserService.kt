@@ -25,6 +25,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -788,29 +789,129 @@ class AgentBrowserService(private val project: Project) : Disposable {
         put("clickCount", clickCount)
     }
 
-    private suspend fun pressKeyInternal(key: String) {
+    /**
+     * Presses a key or a combination such as "Shift+Tab", "Control+A" or "Control+Shift+K": the modifiers go down
+     * first, then the key, then everything comes up in reverse order, as on a real keyboard. A lone uppercase
+     * letter or a shifted symbol ("A", "!") holds Shift by itself.
+     */
+    private suspend fun pressKeyInternal(combo: String) {
         val s = session()
-        val def = KEYS.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
-        val (keyName, code, keyCode, text) = when {
-            def != null -> def
-            key.length == 1 -> KeyDef(key, "Key" + key.uppercase(), key.uppercase()[0].code, key)
-            else -> throw CdpException("Unsupported key \"$key\". Use a single character or one of: ${KEYS.keys.joinToString()}")
+        val parts = when {
+            combo.length == 1 -> listOf(combo)
+            combo.endsWith("++") -> combo.dropLast(2).split('+') + "+"
+            else -> combo.split('+')
+        }.map { if (it.length > 1) it.trim() else it }
+        if (parts.any { it.isEmpty() }) throw CdpException("Unsupported key \"$combo\". ${KEY_HELP}")
+        val modifiers = parts.dropLast(1).map { name ->
+            MODIFIERS.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+                ?: throw CdpException("Unknown modifier \"$name\" in \"$combo\". Use Shift, Control (Ctrl), Alt or Meta (Cmd, Win).")
+        }.toMutableList()
+        val last = parts.last()
+        val lastModifier = MODIFIERS.entries.firstOrNull { it.key.equals(last, ignoreCase = true) }?.value
+        val def = when {
+            lastModifier != null -> null
+            else -> KEYS.entries.firstOrNull { it.key.equals(last, ignoreCase = true) }?.value
+                ?: charKey(last)
+                ?: throw CdpException("Unsupported key \"$last\". ${KEY_HELP}")
         }
-        val base = { type: String ->
-            buildJsonObject {
-                put("type", type)
-                put("key", keyName)
-                put("code", code)
-                put("windowsVirtualKeyCode", keyCode)
-                put("nativeVirtualKeyCode", keyCode)
-                if (type == "keyDown" && text != null) {
-                    put("text", text)
-                    put("unmodifiedText", text)
+        if (lastModifier != null) modifiers += lastModifier
+        // A lone uppercase letter or shifted symbol holds Shift by itself; in a combination such as Control+A the
+        // letter's case does not matter, as on the key cap, and Shift is held only when named.
+        val impliesShift = def != null && def.shifted && !(def.letter && parts.size > 1)
+        if (impliesShift && modifiers.none { it.key == "Shift" }) modifiers += MODIFIERS.getValue("Shift")
+        val held = modifiers.distinct()
+
+        // Shortcut keys reach the page, but the embedded browser does not run the editing action behind select all,
+        // undo and redo, so run it in the page afterwards unless the page handled the key itself. Clipboard
+        // shortcuts are refused: paste would put the user's own clipboard (which may hold a password) into the page.
+        val names = held.map { it.key }.toSet()
+        val primary = names.contains("Control") || names.contains("Meta")
+        val shortcutKey = def?.code?.removePrefix("Key")
+        val onlyPrimary = primary && names.all { it == "Control" || it == "Meta" }
+        val withShift = primary && names.contains("Shift") && names.all { it == "Control" || it == "Meta" || it == "Shift" }
+        if (def != null && ((primary && shortcutKey in setOf("C", "X", "V")) || (names == setOf("Shift") && def.code == "Insert"))) {
+            throw CdpException("Clipboard shortcuts (copy, cut, paste) are not supported: they would read or overwrite " +
+                "the user's own clipboard. Use browser_type to enter text.")
+        }
+        val editCommand = when {
+            def == null -> null
+            onlyPrimary && shortcutKey == "A" -> "selectAll"
+            onlyPrimary && shortcutKey == "Z" -> "undo"
+            (onlyPrimary && shortcutKey == "Y") || (withShift && shortcutKey == "Z") -> "redo"
+            else -> null
+        }
+
+        var mask = 0
+        suspend fun modifierEvent(m: Modifier, down: Boolean) {
+            s.call("Input.dispatchKeyEvent", buildJsonObject {
+                put("type", if (down) "rawKeyDown" else "keyUp")
+                put("key", m.key)
+                put("code", m.code)
+                put("windowsVirtualKeyCode", m.keyCode)
+                put("nativeVirtualKeyCode", m.keyCode)
+                put("modifiers", mask)
+                put("location", 1)
+            })
+        }
+        try {
+            for (m in held) {
+                mask = mask or m.bit
+                modifierEvent(m, true)
+            }
+            if (def != null) {
+                val shift = held.any { it.key == "Shift" }
+                // With Control, Alt or Meta held the key is a shortcut and types nothing; with Shift, letters are uppercase.
+                val shortcut = held.any { it.key != "Shift" }
+                val keyName = if (def.letter) (if (shift) def.key.uppercase() else def.key.lowercase()) else def.key
+                val text = if (shortcut) null else def.text?.let { if (def.letter && shift) it.uppercase() else it }
+                val event = { type: String ->
+                    buildJsonObject {
+                        put("type", type)
+                        put("key", keyName)
+                        put("code", def.code)
+                        put("windowsVirtualKeyCode", def.keyCode)
+                        put("nativeVirtualKeyCode", def.keyCode)
+                        put("modifiers", mask)
+                        if (type == "keyDown" && text != null) {
+                            put("text", text)
+                            put("unmodifiedText", if (def.letter) text.lowercase() else text)
+                        }
+                    }
+                }
+                if (editCommand != null) {
+                    // Remember the key's keydown event to see whether the page called preventDefault() on it.
+                    evaluateValue("addEventListener('keydown', e => { window.__agentBrowserKey = e }, {capture: true, once: true})")
+                }
+                s.call("Input.dispatchKeyEvent", event(if (text != null) "keyDown" else "rawKeyDown"))
+                s.call("Input.dispatchKeyEvent", event("keyUp"))
+                if (editCommand != null) {
+                    evaluateValue("""(() => {
+                        const e = window.__agentBrowserKey; delete window.__agentBrowserKey;
+                        return !!e && !e.defaultPrevented && document.execCommand('$editCommand');
+                    })()""")
                 }
             }
         }
-        s.call("Input.dispatchKeyEvent", base(if (text != null) "keyDown" else "rawKeyDown"))
-        s.call("Input.dispatchKeyEvent", base("keyUp"))
+        finally {
+            for (m in held.reversed()) {
+                mask = mask and m.bit.inv()
+                runCatching { modifierEvent(m, false) }
+            }
+        }
+    }
+
+    /** A single typed character: its key code, physical key and whether it needs Shift on a US keyboard. */
+    private fun charKey(c: String): KeyDef? {
+        if (c.codePointCount(0, c.length) != 1) return null
+        val ch = c[0]
+        return when {
+            ch in 'a'..'z' || ch in 'A'..'Z' ->
+                KeyDef(c, "Key" + ch.uppercaseChar(), ch.uppercaseChar().code, c, shifted = ch.isUpperCase(), letter = true)
+            ch in '0'..'9' -> KeyDef(c, "Digit$ch", ch.code, c)
+            else -> PUNCTUATION[ch]?.let { (code, keyCode, shifted) -> KeyDef(c, code, keyCode, c, shifted = shifted) }
+                // Any other character (accents, CJK, emoji) is typed as text with no physical key.
+                ?: KeyDef(c, "", 0, c)
+        }
     }
 
     private fun pruneScreenshots(dir: Path) {
@@ -859,7 +960,17 @@ class AgentBrowserService(private val project: Project) : Disposable {
 
     private fun screenshotDir(): Path = Path.of(System.getProperty("java.io.tmpdir"), "agent-browser", "screenshots")
 
-    private data class KeyDef(val key: String, val code: String, val keyCode: Int, val text: String?)
+    private data class KeyDef(
+        val key: String,
+        val code: String,
+        val keyCode: Int,
+        val text: String?,
+        val shifted: Boolean = false,
+        val letter: Boolean = false,
+    )
+
+    /** A modifier key and its bit in CDP's modifiers mask (Alt 1, Control 2, Meta 4, Shift 8). */
+    private data class Modifier(val key: String, val code: String, val keyCode: Int, val bit: Int)
 
     companion object {
         const val TOOL_WINDOW_ID = "Agent Browser"
@@ -896,6 +1007,33 @@ class AgentBrowserService(private val project: Project) : Disposable {
             "End" to KeyDef("End", "End", 35, null),
             "PageUp" to KeyDef("PageUp", "PageUp", 33, null),
             "PageDown" to KeyDef("PageDown", "PageDown", 34, null),
+            "Insert" to KeyDef("Insert", "Insert", 45, null),
         ) + (1..12).associate { "F$it" to KeyDef("F$it", "F$it", 111 + it, null) }
+
+        private val MODIFIERS = run {
+            val shift = Modifier("Shift", "ShiftLeft", 16, 8)
+            val control = Modifier("Control", "ControlLeft", 17, 2)
+            val alt = Modifier("Alt", "AltLeft", 18, 1)
+            val meta = Modifier("Meta", "MetaLeft", 91, 4)
+            mapOf("Shift" to shift, "Control" to control, "Ctrl" to control, "Alt" to alt, "Option" to alt,
+                "Meta" to meta, "Cmd" to meta, "Command" to meta, "Win" to meta)
+        }
+
+        /** US keyboard punctuation: physical key, Windows key code, and whether Shift is needed. */
+        private val PUNCTUATION: Map<Char, Triple<String, Int, Boolean>> = buildMap {
+            fun pair(plain: Char, shifted: Char, code: String, keyCode: Int) {
+                put(plain, Triple(code, keyCode, false)); put(shifted, Triple(code, keyCode, true))
+            }
+            pair('-', '_', "Minus", 189); pair('=', '+', "Equal", 187); pair('[', '{', "BracketLeft", 219)
+            pair(']', '}', "BracketRight", 221); pair('\\', '|', "Backslash", 220); pair(';', ':', "Semicolon", 186)
+            pair('\'', '"', "Quote", 222); pair(',', '<', "Comma", 188); pair('.', '>', "Period", 190)
+            pair('/', '?', "Slash", 191); pair('`', '~', "Backquote", 192)
+            "!@#$%^&*()".forEachIndexed { i, c -> put(c, Triple("Digit${(i + 1) % 10}", 48 + (i + 1) % 10, true)) }
+            put(' ', Triple("Space", 32, false))
+        }
+
+        private const val KEY_HELP = "Use a single character, a key name (Enter, Tab, Escape, Backspace, Delete, Space, " +
+            "ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, Insert, F1-F12), or a combination such as " +
+            "Shift+Tab, Control+A or Control+Shift+K."
     }
 }

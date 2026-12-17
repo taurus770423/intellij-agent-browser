@@ -19,8 +19,9 @@ without it the IDE may not know which project's browser to use.
    - Check the returned `HTTP status`; 4xx/5xx means the route or server is wrong.
 3. `browser_snapshot` to read the page. Interactive elements carry `[ref=eN]`.
 4. Interact as a user would: `browser_click`, `browser_hover` (for `:hover` styles, tooltips, hover menus),
-   `browser_type` (`submit: true` presses Enter), `browser_select_option`, `browser_press_key`. Take a new
-   snapshot after the page changes; refs from an old snapshot may be gone.
+   `browser_type` (`submit: true` presses Enter), `browser_select_option`, `browser_press_key` (also
+   combinations such as `Shift+Tab` or `Control+A`; copy and paste are refused). Take a new snapshot after
+   the page changes; refs from an old snapshot may be gone.
 5. `browser_wait_for` text that should appear (or disappear) after async work, or `networkIdle: true` before
    a screenshot of a page that loads data, instead of guessing delays.
 6. Check for problems:
