@@ -758,7 +758,8 @@ class AgentBrowserService(private val project: Project) : Disposable {
                         if (grew) "grew from ${heightBefore}px to ${heightAfter}px" else null,
                     ).joinToString(" and ") +
                     ", as lazy loading or an infinite feed does when it all comes into view. The screenshot may show " +
-                    "loading placeholders, and the page now has more content than before."
+                    "loading placeholders, and the page " + (if (grew) "now has more content than before." else
+                        "may have more content once that finishes; take a snapshot to check.")
             }
         }
         val bytes = flattenScreenshot(Base64.getDecoder().decode(data))
