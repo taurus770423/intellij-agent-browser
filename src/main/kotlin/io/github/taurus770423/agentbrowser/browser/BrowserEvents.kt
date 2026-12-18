@@ -30,6 +30,7 @@ class BrowserEvents {
     /** Requests that have started but not finished or failed, by request id, with their URL. */
     private val inFlight = LinkedHashMap<String, String>()
     private var lastNetworkActivity = System.currentTimeMillis()
+    private var requestCount = 0L
 
     /** The data of an HTML5 drag the page started, caught by Input.setInterceptDrags; null until one starts. */
     @Volatile
@@ -61,6 +62,7 @@ class BrowserEvents {
                 val url = request.str("url") ?: return
                 if (url.startsWith("data:")) return
                 synchronized(lock) {
+                    requestCount++
                     network[id] = NetworkEntry(request.str("method") ?: "GET", url, params.str("type"))
                     while (network.size > MAX_NETWORK) network.remove(network.keys.first())
                     inFlight[id] = url
@@ -120,6 +122,9 @@ class BrowserEvents {
     fun pendingRequests(): List<String> = synchronized(lock) { inFlight.values.toList() }
 
     /** How long there has been no request in flight, in milliseconds (0 while any request is pending). */
+    /** How many requests the page has started since the session began; it only grows. */
+    fun requestCount(): Long = synchronized(lock) { requestCount }
+
     fun networkIdleMillis(): Long = synchronized(lock) {
         if (inFlight.isEmpty()) System.currentTimeMillis() - lastNetworkActivity else 0
     }

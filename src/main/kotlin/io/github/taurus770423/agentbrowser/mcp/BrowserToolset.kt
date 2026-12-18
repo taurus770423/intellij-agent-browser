@@ -184,6 +184,23 @@ class BrowserToolset : McpToolset {
         endRef: String,
     ): String = withBrowser { it.drag(startRef, endRef) }
 
+    @McpTool(name = "browser_scroll")
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    @McpDescription("""
+        |Scrolls the page, or a scroll box (marked [scrollable] in browser_snapshot), with the real mouse wheel, so
+        |scroll handlers, lazy loading and infinite feeds react as they do for a user. Reports the new position and
+        |how much is left, and whether the page started loading more; then use browser_wait_for networkIdle and
+        |scroll again to load the next part. To bring one element into view, browser_hover or browser_click it.
+    """)
+    suspend fun browser_scroll(
+        @McpDescription("up, down, left, right, top or bottom (default down).")
+        direction: String = "down",
+        @McpDescription("Ref of a scroll box, or of an element inside one, to scroll it instead of the page.")
+        ref: String? = null,
+        @McpDescription("Pixels to scroll; default is most of the visible height or width.")
+        amount: Int? = null,
+    ): String = withBrowser { it.scroll(ref?.takeIf { r -> r.isNotBlank() }, direction, amount) }
+
     @McpTool(name = "browser_type")
     @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
     @McpDescription("""
@@ -244,7 +261,8 @@ class BrowserToolset : McpToolset {
         |Captures a PNG screenshot of the Agent Browser page, or of one element by ref, and returns its file path.
         |Read that image file to see it. Use it to check layout and visual styling; use browser_snapshot for text
         |and structure. Files go to the system temp folder (agent-browser/screenshots), never into the project;
-        |only the newest 50 are kept.
+        |only the newest 50 are kept. A full-page capture briefly makes the viewport as tall as the page, so pages
+        |with lazy loading or infinite scrolling may load more while it runs; the result says when that happened.
     """)
     suspend fun browser_take_screenshot(
         @McpDescription("Capture the whole scrollable page instead of the visible viewport.")

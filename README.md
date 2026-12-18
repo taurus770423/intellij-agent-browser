@@ -87,9 +87,10 @@ Claude Code ──MCP──▶ IntelliJ 內建 MCP Server ──▶ BrowserTools
 | `browser_snapshot` | 頁面文字大綱（含 `[ref=eN]`），讀頁面優先用這個 |
 | `browser_click` / `browser_hover` / `browser_type` / `browser_select_option` / `browser_press_key` | 互動（真實滑鼠/鍵盤事件；hover 會觸發 `:hover` 樣式與 tooltip；按鍵支援 `Shift+Tab`、`Control+A` 等組合鍵，複製/剪下/貼上會被拒絕以保護剪貼簿） |
 | `browser_drag` | 用真實滑鼠把一個元素拖到另一個元素上；支援 HTML5 拖放（snapshot 中標示 `[draggable]`、`[drop target]`）與以滑鼠/pointer 事件實作的拖曳（排序清單等） |
+| `browser_scroll` | 用真實滑鼠滾輪捲動頁面或捲動區塊（snapshot 中標示 `[scrollable]`），可往上下左右或到頂/到底；會回報位置、剩餘距離，以及頁面是否開始載入更多（無限捲動） |
 | `browser_handle_dialog` | 設定下一個 alert / confirm / prompt 要接受或取消（可填 prompt 文字） |
 | `browser_evaluate` | 在頁面執行 JS 並回傳 JSON；可在設定中停用 |
-| `browser_take_screenshot` | 截圖存成 PNG（可視範圍、整頁，或用 `ref` 只截單一元素），回傳路徑讓 agent 讀檔查看 |
+| `browser_take_screenshot` | 截圖存成 PNG（可視範圍、整頁，或用 `ref` 只截單一元素），回傳路徑讓 agent 讀檔查看；整頁截圖會暫時把視窗拉高，有延遲載入或無限捲動的頁面可能因此多載入內容，結果會註明 |
 | `browser_wait_for` | 等文字出現/消失、等網路閒置（`networkIdle`，500ms 內沒有請求）或等幾秒 |
 | `browser_console_messages` | console、未捕捉例外、瀏覽器 log |
 | `browser_network_requests` | 自上次 navigate 或 reload 以來的請求與狀態碼 |

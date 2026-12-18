@@ -552,6 +552,95 @@ class AgentBrowserService(private val project: Project) : Disposable {
         }
     }
 
+    /**
+     * Scrolls the page, or the scroll box [ref] is in, with the real mouse wheel, so wheel and scroll handlers,
+     * lazy loading and infinite feeds react as they would for a user. [direction] is up, down, left, right, top
+     * or bottom; [amount] is in CSS pixels and defaults to most of the visible height or width.
+     */
+    suspend fun scroll(ref: String?, direction: String, amount: Int?): String {
+        val dir = direction.trim().lowercase()
+        if (dir !in setOf("up", "down", "left", "right", "top", "bottom")) {
+            throw CdpException("Unknown direction \"$direction\". Use up, down, left, right, top or bottom.")
+        }
+        if (amount != null && amount <= 0) throw CdpException("amount must be a positive number of pixels.")
+        status("scroll ${ref ?: "page"} $dir")
+        val s = session()
+        val point = evaluateValue(PageScripts.scrollPoint(ref), briefErrors = true) as? JsonObject
+            ?: throw CdpException("Could not find what to scroll")
+        fun JsonObject.num(key: String) = this[key]?.jsonPrimitive?.doubleOrNull ?: 0.0
+        val top0 = point.num("top"); val left0 = point.num("left")
+        val maxTop = point.num("maxTop"); val maxLeft = point.num("maxLeft")
+        val step = { size: Double -> (amount?.toDouble() ?: (size * 0.85)).coerceAtLeast(1.0) }
+        val (dx, dy) = when (dir) {
+            "down" -> 0.0 to step(point.num("height"))
+            "up" -> 0.0 to -step(point.num("height"))
+            "right" -> step(point.num("width")) to 0.0
+            "left" -> -step(point.num("width")) to 0.0
+            "top" -> 0.0 to -(top0 + 1000)
+            else -> 0.0 to (maxTop - top0 + 1000)
+        }
+        val requestsBefore = events.requestCount()
+        s.call("Input.dispatchMouseEvent", buildJsonObject {
+            put("type", "mouseWheel")
+            put("x", point.num("x"))
+            put("y", point.num("y"))
+            put("deltaX", dx)
+            put("deltaY", dy)
+            put("button", "none")
+        })
+        // Wheel scrolling may animate: wait until the position settles.
+        var state = point
+        var last: Pair<Double, Double>? = null
+        val deadline = System.currentTimeMillis() + 2_000
+        while (System.currentTimeMillis() < deadline) {
+            delay(100)
+            state = evaluateValue(PageScripts.scrollState(ref), briefErrors = true) as? JsonObject ?: break
+            val now = state.num("top") to state.num("left")
+            if (now == last) break
+            last = now
+        }
+        delay(200)
+        val top = state.num("top"); val left = state.num("left")
+        val newMaxTop = state.num("maxTop"); val newMaxLeft = state.num("maxLeft")
+        val vertical = dx == 0.0
+        val moved = if (vertical) top - top0 else left - left0
+        val pos = if (vertical) top else left
+        val max = if (vertical) newMaxTop else newMaxLeft
+        val target = point.str("target")
+        return buildString {
+            if (ref != null && point.str("target") == "the page") {
+                append("$ref is not inside a scroll box, so the page was scrolled.\n")
+            }
+            val axis = if (vertical) "" else " horizontally"
+            if (moved != 0.0) {
+                val way = if (moved > 0) (if (vertical) "down" else "right") else (if (vertical) "up" else "left")
+                append("Scrolled $target $way ${kotlin.math.abs(moved).toInt()}px")
+            }
+            else append("$target did not scroll$axis")
+            append(": now at ${pos.toInt()} of ${max.toInt()}px")
+            val rest = max - pos
+            append(if (rest > 1) " (${rest.toInt()}px more ${if (vertical) "below" else "to the right"})." else " (at the end).")
+            val room = when (dir) {
+                "down", "bottom" -> maxTop - top0 > 1
+                "up", "top" -> top0 > 0
+                "right" -> maxLeft - left0 > 1
+                else -> left0 > 0
+            }
+            if (moved == 0.0 && room) {
+                append("\nThe wheel moved nothing; the page may handle the wheel itself or block scrolling here.")
+            }
+            if (vertical && newMaxTop > maxTop + 1) append("\nThe content grew by ${(newMaxTop - maxTop).toInt()}px while scrolling.")
+            val started = events.requestCount() - requestsBefore
+            if (started > 0) {
+                append("\nThe page started $started network request${if (started > 1) "s" else ""} after the scroll " +
+                    "(it may be loading more content): use browser_wait_for with networkIdle: true, then scroll again.")
+            }
+            else if (rest <= 1 && dir in setOf("down", "bottom")) {
+                append("\nIf the page loads more as you scroll, wait for it with browser_wait_for and scroll again.")
+            }
+        }
+    }
+
     suspend fun type(ref: String, text: String, submit: Boolean, clear: Boolean): String {
         status("type into $ref")
         val point = evaluateValue(PageScripts.point(ref), briefErrors = true) as? JsonObject ?: throw CdpException("Could not locate $ref")
@@ -622,10 +711,13 @@ class AgentBrowserService(private val project: Project) : Disposable {
         }
         // Full page: make the browser as tall as the page for the capture (as Puppeteer does), then restore it.
         var truncatedAt: Int? = null
+        val requestsBefore = events.requestCount()
+        var heightBefore: Int? = null
         val restore = if (fullPage && box == null) {
             val current = outerSize()
             val contentHeight = evaluateValue("Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)")
                 ?.jsonPrimitive?.doubleOrNull?.toInt()
+            heightBefore = contentHeight
             if (current != null && contentHeight != null && contentHeight > current.height) {
                 val height = minOf(contentHeight, MAX_FULL_PAGE_HEIGHT)
                 if (contentHeight > height) truncatedAt = height
@@ -648,6 +740,27 @@ class AgentBrowserService(private val project: Project) : Disposable {
                 restore.first?.let { runCatching { evaluateValue("window.scrollTo(${it[0]}, ${it[1]})", briefErrors = true) } }
             }
         }
+        // Stretching the viewport for a full-page capture shows the whole page at once, so lazy images and
+        // infinite feeds may start loading. Say so, since the page is no longer what it was.
+        var changeNote = ""
+        if (restore != null) {
+            delay(300)
+            val started = events.requestCount() - requestsBefore
+            val heightAfter = runCatching {
+                evaluateValue("Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)")
+                    ?.jsonPrimitive?.doubleOrNull?.toInt()
+            }.getOrNull()
+            val grew = heightBefore != null && heightAfter != null && heightAfter > heightBefore!! + 1
+            if (started > 0 || grew) {
+                changeNote = "\n\nNote: while the viewport was stretched for the capture the page " +
+                    listOfNotNull(
+                        if (started > 0) "started $started network request${if (started > 1) "s" else ""}" else null,
+                        if (grew) "grew from ${heightBefore}px to ${heightAfter}px" else null,
+                    ).joinToString(" and ") +
+                    ", as lazy loading or an infinite feed does when it all comes into view. The screenshot may show " +
+                    "loading placeholders, and the page now has more content than before."
+            }
+        }
         val bytes = flattenScreenshot(Base64.getDecoder().decode(data))
         val dir = screenshotDir()
         Files.createDirectories(dir)
@@ -658,7 +771,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
             (truncatedAt?.let { "the first ${it}px of " } ?: "")
         return "Saved screenshot of $what${currentUrl()} to:\n$file\n\n" +
             "Open this PNG file with your file-reading tool to view it. Screenshots are kept outside the project, " +
-            "in ${screenshotDir()}; only the newest $MAX_SCREENSHOTS are kept."
+            "in ${screenshotDir()}; only the newest $MAX_SCREENSHOTS are kept." + changeNote
     }
 
     suspend fun waitFor(text: String?, textGone: String?, seconds: Double?, networkIdle: Boolean = false): String {

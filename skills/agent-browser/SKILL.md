@@ -21,8 +21,10 @@ without it the IDE may not know which project's browser to use.
 4. Interact as a user would: `browser_click`, `browser_hover` (for `:hover` styles, tooltips, hover menus),
    `browser_type` (`submit: true` presses Enter), `browser_select_option`, `browser_press_key` (also
    combinations such as `Shift+Tab` or `Control+A`; copy and paste are refused), `browser_drag` (from one
-   ref onto another; the snapshot marks `[draggable]` and `[drop target]`). Take a new snapshot after the
-   page changes; refs from an old snapshot may be gone.
+   ref onto another; the snapshot marks `[draggable]` and `[drop target]`), `browser_scroll` (the page or a
+   `[scrollable]` box, with the real wheel; for infinite feeds, scroll to the bottom, `browser_wait_for`
+   `networkIdle: true`, repeat). Take a new snapshot after the page changes; refs from an old snapshot may
+   be gone.
 5. `browser_wait_for` text that should appear (or disappear) after async work, or `networkIdle: true` before
    a screenshot of a page that loads data, instead of guessing delays.
 6. Check for problems:

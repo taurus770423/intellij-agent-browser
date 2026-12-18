@@ -94,10 +94,19 @@ if (!window.__agentBrowser) {
     function draggable(el) { return el.getAttribute('draggable') === 'true'; }
     function dropTarget(el) { return !!(el.__agentDrop || el.ondrop || el.ondragover); }
 
+    // A box with its own scrollbar (not the page itself), so browser_scroll can scroll it.
+    function scrollable(el) {
+      if (el === document.documentElement || el === document.body) return false;
+      const s = getComputedStyle(el);
+      const y = /(auto|scroll|overlay)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1;
+      const x = /(auto|scroll|overlay)/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 1;
+      return y || x;
+    }
+
     function interactive(el, r) {
       if (r && INTERACTIVE_ROLES.has(r)) return true;
       if (el.hasAttribute('onclick')) return true;
-      if (draggable(el) || dropTarget(el)) return true;
+      if (draggable(el) || dropTarget(el) || scrollable(el)) return true;
       const tabindex = el.getAttribute('tabindex');
       if (tabindex !== null && +tabindex >= 0 && el.tagName !== 'BODY') return true;
       return false;
@@ -140,7 +149,7 @@ if (!window.__agentBrowser) {
           let line = (r || el.tagName.toLowerCase());
           // Containers are named by ARIA or their own text only, not by everything inside them.
           // So are drop zones, which hold the items dropped on them.
-          const n = ((CONTAINERS.has(r) && !isInteractive) || (!r && dropTarget(el))) ? (ariaName(el) || ownText(el)) : name(el);
+          const n = ((CONTAINERS.has(r) && !isInteractive) || (!r && (dropTarget(el) || scrollable(el)))) ? (ariaName(el) || ownText(el)) : name(el);
           if (n) line += ' "' + n.replace(/"/g, '\\"') + '"';
           line += titleOf(el, n);
           if (r === 'heading') line += ' [level=' + el.tagName.slice(1) + ']';
@@ -160,12 +169,13 @@ if (!window.__agentBrowser) {
           if (document.activeElement === el) line += ' [focused]';
           if (draggable(el)) line += ' [draggable]';
           if (dropTarget(el)) line += ' [drop target]';
+          if (scrollable(el)) line += ' [scrollable]';
           if (isInteractive || r === 'img') line += ' [ref=' + refFor(el) + ']';
           if (!emit(depth, line) && isInteractive) hiddenRefs++;
           childDepth = depth + 1;
           // Leaf-like controls: their text is already in the name.
           if (isInteractive && !['dialog','form','list','listbox','table','navigation','main'].includes(r) &&
-              el.tagName !== 'SELECT' && !dropTarget(el) &&
+              el.tagName !== 'SELECT' && !dropTarget(el) && !scrollable(el) &&
               !el.querySelector('a[href],button,input,select,textarea,[role=button],[role=link],[draggable=true]')) return;
         } else {
           const text = ownText(el);
@@ -197,7 +207,7 @@ if (!window.__agentBrowser) {
     function describe(el) {
       const r = role(el);
       // A drop zone is named by its own text, as in the snapshot, not by the items dropped on it.
-      const n = CONTAINERS.has(r) ? ariaName(el) : (!r && dropTarget(el)) ? (ariaName(el) || ownText(el)) : name(el);
+      const n = CONTAINERS.has(r) ? ariaName(el) : (!r && (dropTarget(el) || scrollable(el))) ? (ariaName(el) || ownText(el)) : name(el);
       return (r || el.tagName.toLowerCase()) + (n ? ' "' + n + '"' : '');
     }
 
@@ -233,6 +243,50 @@ if (!window.__agentBrowser) {
       return {from: at(a, ra), to: at(b, rb)};
     }
 
+    // Where to turn the mouse wheel to scroll a box (by ref) or the page (no ref), and how far it can go.
+    // For the page the point must not be over an inner scroll box, which would catch the wheel first.
+    function scrollPoint(ref) {
+      const page = document.scrollingElement || document.documentElement;
+      let box = null;
+      if (ref) {
+        box = resolve(ref);
+        while (box && box !== document.body && !scrollable(box)) box = box.parentElement;
+        if (!box || box === document.body) box = null;
+      }
+      const inner = el => { for (let e = el; e && e !== document.body; e = e.parentElement) if (scrollable(e)) return e; return null; };
+      let x, y;
+      if (box) {
+        box.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
+        const r = box.getBoundingClientRect();
+        const left = Math.max(r.left, 0), top = Math.max(r.top, 0);
+        const right = Math.min(r.right, innerWidth), bottom = Math.min(r.bottom, innerHeight);
+        x = (left + right) / 2; y = (top + bottom) / 2;
+      } else {
+        const candidates = [];
+        for (const fy of [0.5, 0.25, 0.75, 0.1, 0.9]) for (const fx of [0.5, 0.1, 0.9]) candidates.push([innerWidth * fx, innerHeight * fy]);
+        const free = candidates.find(([cx, cy]) => !inner(document.elementFromPoint(cx, cy)));
+        [x, y] = free || candidates[0];
+      }
+      // Name the box by its own ref, which may differ from the ref of an element inside it that was given.
+      return Object.assign({x, y, target: box ? describe(box) + ' [ref=' + refFor(box) + ']' : 'the page'}, scrollState(ref ? box : null));
+    }
+
+    function scrollState(box) {
+      const el = box || document.scrollingElement || document.documentElement;
+      return {
+        top: Math.round(el.scrollTop), left: Math.round(el.scrollLeft),
+        maxTop: Math.max(0, el.scrollHeight - el.clientHeight), maxLeft: Math.max(0, el.scrollWidth - el.clientWidth),
+        height: el.clientHeight, width: el.clientWidth,
+      };
+    }
+
+    function scrollStateOf(ref) {
+      if (!ref) return scrollState(null);
+      let box = resolve(ref);
+      while (box && box !== document.body && !scrollable(box)) box = box.parentElement;
+      return scrollState(box && box !== document.body ? box : null);
+    }
+
     // Element box in document coordinates (CSS px), for clipped screenshots.
     function rect(ref) {
       const el = resolve(ref);
@@ -265,7 +319,7 @@ if (!window.__agentBrowser) {
       return matched;
     }
 
-    return {snapshot, resolve, point, dragPoints, rect, selectAll, selectOption, describe};
+    return {snapshot, resolve, point, dragPoints, scrollPoint, scrollStateOf, rect, selectAll, selectOption, describe};
   })();
 }
 """.trimIndent()
@@ -275,6 +329,10 @@ if (!window.__agentBrowser) {
     fun snapshot(maxLines: Int) = call("window.__agentBrowser.snapshot($maxLines)")
 
     fun point(ref: String) = call("window.__agentBrowser.point(${js(ref)})")
+
+    fun scrollPoint(ref: String?) = call("window.__agentBrowser.scrollPoint(${ref?.let { js(it) } ?: "null"})")
+
+    fun scrollState(ref: String?) = call("window.__agentBrowser.scrollStateOf(${ref?.let { js(it) } ?: "null"})")
 
     fun dragPoints(from: String, to: String) = call("window.__agentBrowser.dragPoints(${js(from)}, ${js(to)})")
 
