@@ -153,7 +153,9 @@ class BrowserToolset : McpToolset {
         |browser_select_option accept. Prefer this to screenshots for reading content; refs are valid until the
         |page changes, so take a new snapshot after navigation or large updates. Native title tooltips, which
         |never show in screenshots, appear as [title="..."]. The contents of iframes are shown under their
-        |`iframe` line, with refs such as f1e3 that the other tools accept like any other ref.
+        |`iframe` line, with refs such as f1e3 that the other tools accept like any other ref. Form fields show
+        |[required] and, once they show an error, [invalid: "message"] (and [error: "..."] from aria-errormessage or
+        |aria-describedby); password values are hidden.
     """)
     suspend fun browser_snapshot(
         @McpDescription("Maximum number of lines to return (default 400).")
@@ -162,7 +164,10 @@ class BrowserToolset : McpToolset {
 
     @McpTool(name = "browser_click")
     @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
-    @McpDescription("Clicks an element, by ref from browser_snapshot, with a real mouse event at its center.")
+    @McpDescription("""
+        |Clicks an element, by ref from browser_snapshot, with a real mouse event at its center. When the click
+        |submits a form that its validation stops, the result lists the invalid fields and their messages.
+    """)
     suspend fun browser_click(
         @McpDescription("Element ref from browser_snapshot, e.g. e12.")
         ref: String,

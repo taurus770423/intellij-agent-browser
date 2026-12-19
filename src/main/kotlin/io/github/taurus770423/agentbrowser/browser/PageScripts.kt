@@ -107,6 +107,42 @@ if (!window.__agentBrowser) {
       return y || x;
     }
 
+    const idText = ids => clean((ids || '').split(/\s+/).map(id => document.getElementById(id)?.innerText || '').join(' '), 160);
+    const quote = t => '"' + t.replace(/"/g, '\\"') + '"';
+
+    // Required and invalid state, with the message the user would see. Native rules count only once the field
+    // shows its error (:user-invalid: after the user changed it or tried to submit), as its red border would.
+    function validation(el) {
+      let out = '';
+      if (el.required || el.getAttribute('aria-required') === 'true') out += ' [required]';
+      let userInvalid = false;
+      try { userInvalid = el.willValidate && !el.validity.valid && el.matches(':user-invalid'); } catch (e) {}
+      const aria = (el.getAttribute('aria-invalid') || 'false') !== 'false';
+      if (!userInvalid && !aria) return out;
+      const native = userInvalid ? clean(el.validationMessage, 160) : '';
+      out += native ? ' [invalid: ' + quote(native) + ']' : ' [invalid]';
+      const error = idText(el.getAttribute('aria-errormessage')) || idText(el.getAttribute('aria-describedby'));
+      if (error && error !== native) out += ' [error: ' + quote(error) + ']';
+      return out;
+    }
+
+    // Collects the controls a form submission finds invalid ("invalid" events), around a click or Enter.
+    function watchInvalid() {
+      const found = [];
+      const handler = e => found.push({target: describe(e.target), message: clean(e.target.validationMessage, 160)});
+      document.addEventListener('invalid', handler, true);
+      window.__agentBrowserInvalid = {found, handler};
+      return true;
+    }
+
+    function takeInvalid() {
+      const w = window.__agentBrowserInvalid;
+      if (!w) return [];
+      document.removeEventListener('invalid', w.handler, true);
+      delete window.__agentBrowserInvalid;
+      return w.found;
+    }
+
     function interactive(el, r) {
       if (r && INTERACTIVE_ROLES.has(r)) return true;
       if (el.hasAttribute('onclick')) return true;
@@ -168,7 +204,9 @@ if (!window.__agentBrowser) {
           if (r === 'heading') line += ' [level=' + el.tagName.slice(1) + ']';
           if (el.tagName === 'A' && el.getAttribute('href')) line += ' [href=' + clean(el.getAttribute('href'), 80) + ']';
           if ('value' in el && ['INPUT','TEXTAREA','SELECT'].includes(el.tagName) && !['checkbox','radio','button','submit'].includes(el.type)) {
-            line += ' [value="' + clean(String(el.value), 80) + '"]';
+            // A password is never shown: the browser may have filled in one of the user's own.
+            if (el.type === 'password' && el.value) line += ' [value: ' + el.value.length + ' characters, hidden]';
+            else line += ' [value="' + clean(String(el.value), 80) + '"]';
           }
           if (el.tagName === 'SELECT') {
             const opts = [...el.options].slice(0, 25).map(o => clean(o.label || o.text, 40) + (o.selected ? '*' : ''));
@@ -179,6 +217,7 @@ if (!window.__agentBrowser) {
           if (el.getAttribute('aria-expanded')) line += ' [expanded=' + el.getAttribute('aria-expanded') + ']';
           if (el.getAttribute('aria-selected') === 'true') line += ' [selected]';
           if (el.disabled || el.getAttribute('aria-disabled') === 'true') line += ' [disabled]';
+          line += validation(el);
           if (document.activeElement === el) line += ' [focused]';
           if (draggable(el)) line += ' [draggable]';
           if (dropTarget(el)) line += ' [drop target]';
@@ -334,7 +373,7 @@ if (!window.__agentBrowser) {
       return matched;
     }
 
-    return {snapshot, frameSlot, resolve, point, dragPoints, scrollPoint, scrollStateOf, rect, selectAll, selectOption, describe};
+    return {snapshot, frameSlot, watchInvalid, takeInvalid, resolve, point, dragPoints, scrollPoint, scrollStateOf, rect, selectAll, selectOption, describe};
   })();
 }
 """.trimIndent()
@@ -414,6 +453,10 @@ if (!window.__agentBrowser) {
           };
         })()
     """.trimIndent()
+
+    fun watchInvalid() = call("window.__agentBrowser.watchInvalid()")
+
+    fun takeInvalid() = call("window.__agentBrowser.takeInvalid()")
 
     fun rect(ref: String) = call("window.__agentBrowser.rect(${js(ref)})")
 

@@ -27,6 +27,9 @@ without it the IDE may not know which project's browser to use.
    `[scrollable]` box, with the real wheel; for infinite feeds, scroll to the bottom, `browser_wait_for`
    `networkIdle: true`, repeat). Take a new snapshot after the page changes; refs from an old snapshot may
    be gone.
+   For forms, the snapshot marks `[required]` and `[invalid: "message"]` (the error the user sees), and a
+   click or Enter that a form's validation stops says which fields are invalid. Test both the error states
+   and a valid submission.
 5. `browser_wait_for` text that should appear (or disappear) after async work, or `networkIdle: true` before
    a screenshot of a page that loads data, instead of guessing delays.
 6. Check for problems:

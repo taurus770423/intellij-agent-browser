@@ -520,6 +520,26 @@ class AgentBrowserService(private val project: Project) : Disposable {
         return pageSummary() + "\n\n" + out.joinToString("\n")
     }
 
+    /**
+     * Runs [action] (a click or Enter in the frame with [contextId], null for the top page) and reports the fields a form submission it started found
+     * invalid, as the browser does with its message bubble, which the agent cannot read. Empty when none were.
+     */
+    private suspend fun watchingInvalid(contextId: Int?, action: suspend () -> Unit): String {
+        runCatching { evaluateValue(PageScripts.watchInvalid(), contextId = contextId, briefErrors = true) }
+        action()
+        // A submission that went through may have replaced the page, and the list with it: then nothing was invalid.
+        val found = runCatching {
+            evaluateValue(PageScripts.takeInvalid(), contextId = contextId, timeoutMs = 2_000, briefErrors = true) as? JsonArray
+        }.getOrNull().orEmpty().mapNotNull { it as? JsonObject }
+        if (found.isEmpty()) return ""
+        val listed = found.take(5).joinToString("; ") { f ->
+            f.str("target").orEmpty() + (f.str("message")?.takeIf { it.isNotEmpty() }?.let { ": \"$it\"" } ?: "")
+        }
+        val more = if (found.size > 5) "; and ${found.size - 5} more" else ""
+        val count = if (found.size == 1) "1 field is" else "${found.size} fields are"
+        return "\nThe form was not submitted: $count invalid: $listed$more. Take a snapshot to see each field's [invalid] state."
+    }
+
     /** The CDP frame id of the iframe behind a `[frame-slot=N]` marker in the frame with [contextId]. */
     private suspend fun frameIdOfSlot(contextId: Int?, slot: Int): String? {
         val s = session()
@@ -604,12 +624,15 @@ class AgentBrowserService(private val project: Project) : Disposable {
         val point = locate(ref, PageScripts.point(ref))
         val x = point["x"]!!.jsonPrimitive.doubleOrNull ?: 0.0
         val y = point["y"]!!.jsonPrimitive.doubleOrNull ?: 0.0
-        mouseClick(x, y, if (doubleClick) 2 else 1)
-        delay(250)
+        val invalid = watchingInvalid(frameOf(ref).contextId) {
+            mouseClick(x, y, if (doubleClick) 2 else 1)
+            delay(250)
+        }
         waitForLoad(timeoutMs = 5_000, failOnTimeout = false)
         return buildString {
             append("Clicked ").append(point.str("target")).append(" [ref=").append(ref).append(']')
             point.str("covered")?.let { append("\nWarning: the element was covered by ").append(it).append(" at the click point.") }
+            append(invalid)
         }
     }
 
@@ -784,12 +807,16 @@ class AgentBrowserService(private val project: Project) : Disposable {
             if (text.isEmpty()) pressKeyInternal("Backspace")
         }
         if (text.isNotEmpty()) s.call("Input.insertText", buildJsonObject { put("text", text) })
+        var invalid = ""
         if (submit) {
-            pressKeyInternal("Enter")
-            delay(250)
+            invalid = watchingInvalid(frameOf(ref).contextId) {
+                pressKeyInternal("Enter")
+                delay(250)
+            }
             waitForLoad(timeoutMs = 5_000, failOnTimeout = false)
         }
-        return "Typed ${text.length} characters into ${point.str("target")} [ref=$ref]" + if (submit) " and pressed Enter" else ""
+        return "Typed ${text.length} characters into ${point.str("target")} [ref=$ref]" +
+            (if (submit) " and pressed Enter" else "") + invalid
     }
 
     suspend fun selectOption(ref: String, values: List<String>): String {
@@ -800,6 +827,14 @@ class AgentBrowserService(private val project: Project) : Disposable {
 
     suspend fun pressKey(key: String): String {
         status("press $key")
+        // Enter may submit a form in the focused frame: report it when the form's fields stop it.
+        if (key.trim().substringAfterLast('+').equals("Enter", ignoreCase = true)) {
+            val invalid = watchingInvalid(focusedContext()) {
+                pressKeyInternal(key)
+                delay(150)
+            }
+            return "Pressed $key$invalid"
+        }
         pressKeyInternal(key)
         delay(150)
         return "Pressed $key"
