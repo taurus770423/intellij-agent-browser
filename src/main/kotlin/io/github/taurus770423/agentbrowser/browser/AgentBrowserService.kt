@@ -1156,8 +1156,9 @@ class AgentBrowserService(private val project: Project) : Disposable {
         if (impliesShift && modifiers.none { it.key == "Shift" }) modifiers += MODIFIERS.getValue("Shift")
         val held = modifiers.distinct()
 
-        // Shortcut keys reach the page, but the embedded browser does not run the editing action behind select all,
-        // undo and redo, so run it in the page afterwards unless the page handled the key itself. Clipboard
+        // Shortcut keys reach the page, but the embedded browser does not always run the editing action behind
+        // select all, undo and redo, so run it in the page afterwards unless the page handled the key itself or the
+        // browser already did it (seen from a trusted history beforeinput event). Clipboard
         // shortcuts are refused: paste would put the user's own clipboard (which may hold a password) into the page.
         val names = held.map { it.key }.toSet()
         val primary = names.contains("Control") || names.contains("Meta")
@@ -1216,16 +1217,25 @@ class AgentBrowserService(private val project: Project) : Disposable {
                 // The edit runs in the frame that has the focus, which may be an iframe.
                 val editContext = if (editCommand != null) focusedContext() else null
                 if (editCommand != null) {
-                    // Remember the key's keydown event to see whether the page called preventDefault() on it.
-                    evaluateValue("addEventListener('keydown', e => { window.__agentBrowserKey = e }, {capture: true, once: true})",
-                        contextId = editContext)
+                    // Remember the key's keydown event to see whether the page called preventDefault() on it, and
+                    // whether the browser ran the undo or redo itself (it may), so it is not run a second time.
+                    evaluateValue("""(() => {
+                        window.__agentBrowserNative = false;
+                        addEventListener('keydown', e => { window.__agentBrowserKey = e }, {capture: true, once: true});
+                        const seen = e => { if (e.isTrusted && /^history/.test(e.inputType)) window.__agentBrowserNative = true; };
+                        window.__agentBrowserSeen = seen;
+                        addEventListener('beforeinput', seen, {capture: true});
+                    })()""", contextId = editContext)
                 }
                 s.call("Input.dispatchKeyEvent", event(if (text != null) "keyDown" else "rawKeyDown"))
                 s.call("Input.dispatchKeyEvent", event("keyUp"))
                 if (editCommand != null) {
                     evaluateValue("""(() => {
                         const e = window.__agentBrowserKey; delete window.__agentBrowserKey;
-                        return !!e && !e.defaultPrevented && document.execCommand('$editCommand');
+                        removeEventListener('beforeinput', window.__agentBrowserSeen, {capture: true});
+                        const native = window.__agentBrowserNative;
+                        delete window.__agentBrowserSeen; delete window.__agentBrowserNative;
+                        return !!e && !e.defaultPrevented && !native && document.execCommand('$editCommand');
                     })()""", contextId = editContext)
                 }
             }

@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "io.github.taurus770423"
-version = "0.4.13"
+version = "0.4.14"
 
 repositories {
     mavenCentral()
