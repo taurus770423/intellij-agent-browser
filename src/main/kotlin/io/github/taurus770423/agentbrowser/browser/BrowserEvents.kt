@@ -36,8 +36,23 @@ class BrowserEvents {
     @Volatile
     var interceptedDrag: JsonObject? = null
 
+    /** The page's own (default) JavaScript context in each frame, by frame id, so scripts can run inside iframes. */
+    private val frameContexts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
     fun onEvent(method: String, params: JsonObject) {
         when (method) {
+            "Runtime.executionContextCreated" -> {
+                val context = params["context"] as? JsonObject ?: return
+                val aux = context["auxData"] as? JsonObject ?: return
+                val id = context["id"]?.jsonPrimitive?.intOrNull ?: return
+                val frameId = aux.str("frameId") ?: return
+                if (aux["isDefault"]?.jsonPrimitive?.contentOrNull == "true") frameContexts[frameId] = id
+            }
+            "Runtime.executionContextDestroyed" -> {
+                val id = params["executionContextId"]?.jsonPrimitive?.intOrNull ?: return
+                frameContexts.entries.removeIf { it.value == id }
+            }
+            "Runtime.executionContextsCleared" -> frameContexts.clear()
             "Input.dragIntercepted" -> interceptedDrag = params["data"] as? JsonObject
             "Runtime.consoleAPICalled" -> {
                 val type = params.str("type") ?: "log"
@@ -98,6 +113,12 @@ class BrowserEvents {
             }
         }
     }
+
+    /** The default JavaScript context of a frame, or null when the frame is gone or out of reach. */
+    fun contextOf(frameId: String): Int? = frameContexts[frameId]
+
+    /** Default contexts of all frames this session can reach, the main frame's included. */
+    fun allContexts(): Collection<Int> = frameContexts.values.toList()
 
     fun consoleEntries(): List<ConsoleEntry> = synchronized(lock) { console.toList() }
 

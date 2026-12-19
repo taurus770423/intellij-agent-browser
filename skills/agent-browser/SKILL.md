@@ -17,7 +17,9 @@ without it the IDE may not know which project's browser to use.
 1. Make sure the dev server is running (start it, or use a run configuration, if needed). Note its URL.
 2. `browser_navigate` with the URL, e.g. `http://localhost:5173/some/route`.
    - Check the returned `HTTP status`; 4xx/5xx means the route or server is wrong.
-3. `browser_snapshot` to read the page. Interactive elements carry `[ref=eN]`.
+3. `browser_snapshot` to read the page. Interactive elements carry `[ref=eN]`. Iframe contents (cross-origin
+   and nested too) appear under their `iframe` line with refs such as `f1e3`, used like any other ref;
+   `browser_evaluate` runs in the top page only.
 4. Interact as a user would: `browser_click`, `browser_hover` (for `:hover` styles, tooltips, hover menus),
    `browser_type` (`submit: true` presses Enter), `browser_select_option`, `browser_press_key` (also
    combinations such as `Shift+Tab` or `Control+A`; copy and paste are refused), `browser_drag` (from one

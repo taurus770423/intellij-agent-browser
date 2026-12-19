@@ -152,7 +152,8 @@ class BrowserToolset : McpToolset {
         |with their state. Interactive elements carry a [ref=eN] that browser_click, browser_type and
         |browser_select_option accept. Prefer this to screenshots for reading content; refs are valid until the
         |page changes, so take a new snapshot after navigation or large updates. Native title tooltips, which
-        |never show in screenshots, appear as [title="..."].
+        |never show in screenshots, appear as [title="..."]. The contents of iframes are shown under their
+        |`iframe` line, with refs such as f1e3 that the other tools accept like any other ref.
     """)
     suspend fun browser_snapshot(
         @McpDescription("Maximum number of lines to return (default 400).")
@@ -248,6 +249,7 @@ class BrowserToolset : McpToolset {
     @McpDescription("""
         |Evaluates a JavaScript expression in the page and returns its JSON-serialized value (promises are awaited).
         |Use it to inspect state the snapshot does not show, e.g. `getComputedStyle(document.querySelector('h1')).color`.
+        |It runs in the top page, not inside iframes; use browser_snapshot to read and act on a frame's contents.
         |The user can turn this tool off in Settings | Tools | Agent Browser; then it returns an error.
     """)
     suspend fun browser_evaluate(
@@ -274,7 +276,7 @@ class BrowserToolset : McpToolset {
     @McpTool(name = "browser_wait_for")
     @McpToolHints(readOnlyHint = McpToolHintValue.TRUE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
     @McpDescription("""
-        |Waits until text appears and/or disappears on the page, until the network is idle (no requests for 500ms,
+        |Waits until text appears and/or disappears on the page (iframes included), until the network is idle (no requests for 500ms,
         |e.g. after an SPA loads its data), or for a number of seconds if nothing else is given.
     """)
     suspend fun browser_wait_for(

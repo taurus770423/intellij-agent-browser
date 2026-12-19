@@ -33,6 +33,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.nio.file.Files
@@ -83,6 +84,10 @@ class AgentBrowserService(private val project: Project) : Disposable {
     @Volatile
     private var canvasColor: Color = Color.WHITE
     private val sessionMutex = Mutex()
+
+    /** Ref prefixes of iframes (f1, f2, ...) by CDP frame id and back; kept for the session so refs stay stable. */
+    private val framePrefixes = HashMap<String, String>()
+    private val prefixFrames = HashMap<String, String>()
     private val statusListeners = CopyOnWriteArrayList<(String) -> Unit>()
 
     // ---------------------------------------------------------------- browser & session
@@ -329,8 +334,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
 
     suspend fun hover(ref: String): String {
         status("hover $ref")
-        val point = evaluateValue(PageScripts.point(ref), briefErrors = true) as? JsonObject
-            ?: throw CdpException("Could not locate $ref")
+        val point = locate(ref, PageScripts.point(ref))
         val x = point["x"]!!.jsonPrimitive.doubleOrNull ?: 0.0
         val y = point["y"]!!.jsonPrimitive.doubleOrNull ?: 0.0
         session().call("Input.dispatchMouseEvent", mouse("mouseMoved", x, y, 0, 0))
@@ -467,13 +471,137 @@ class AgentBrowserService(private val project: Project) : Disposable {
 
     suspend fun snapshot(maxLines: Int): String {
         status("snapshot")
-        val tree = evaluateValue(PageScripts.snapshot(maxLines), briefErrors = true).asText()
-        return pageSummary() + "\n\n" + tree
+        val out = mutableListOf<String>()
+        var hidden = 0
+        var truncated = false
+
+        // Walks one frame's document, then each iframe in it: the page's own script runs in every frame, so
+        // cross-origin frames can be read too, as long as they run in the same browser process.
+        suspend fun walk(contextId: Int?, prefix: String, indent: String, depth: Int) {
+            val budget = (maxLines - out.size).coerceAtLeast(0)
+            val result = evaluateValue(PageScripts.snapshot(budget, prefix), contextId = contextId, briefErrors = true) as? JsonObject
+                ?: return
+            hidden += result["hidden"]?.jsonPrimitive?.intOrNull ?: 0
+            if (result["truncated"]?.jsonPrimitive?.contentOrNull == "true") truncated = true
+            for (element in (result["lines"] as? JsonArray).orEmpty()) {
+                val line = element.jsonPrimitive.content
+                val slot = FRAME_SLOT.find(line)
+                if (slot == null) {
+                    out += indent + line
+                    continue
+                }
+                val head = indent + line.removeRange(slot.range)
+                val frameId = runCatching { frameIdOfSlot(contextId, slot.groupValues[1].toInt()) }.getOrNull()
+                val frameContext = frameId?.let { events.contextOf(it) }
+                when {
+                    frameId == null || frameContext == null -> out += "$head (its contents cannot be read: the frame " +
+                        "runs in another process, as cross-site frames may, or has not loaded)"
+                    depth >= MAX_FRAME_DEPTH -> out += "$head (frames nested too deep to show)"
+                    else -> {
+                        out += head
+                        val lead = line.takeWhile { it == ' ' }
+                        walk(frameContext, prefixFor(frameId), "$indent$lead  ", depth + 1)
+                    }
+                }
+            }
+        }
+
+        walk(null, "", "", 0)
+        // Each frame's lines were counted against what was left when it started, so the total can run over.
+        if (out.size > maxLines) {
+            hidden += out.drop(maxLines).count { it.contains("[ref=") }
+            while (out.size > maxLines) out.removeAt(out.lastIndex)
+            truncated = true
+        }
+        if (truncated) {
+            out += "… (truncated at $maxLines lines" +
+                (if (hidden > 0) "; $hidden more interactive elements not shown: raise maxLines to see them" else "") + ")"
+        }
+        return pageSummary() + "\n\n" + out.joinToString("\n")
+    }
+
+    /** The CDP frame id of the iframe behind a `[frame-slot=N]` marker in the frame with [contextId]. */
+    private suspend fun frameIdOfSlot(contextId: Int?, slot: Int): String? {
+        val s = session()
+        val result = s.call("Runtime.evaluate", buildJsonObject {
+            put("expression", PageScripts.frameSlot(slot))
+            contextId?.let { put("contextId", it) }
+        })
+        val objectId = (result["result"] as? JsonObject)?.str("objectId") ?: return null
+        try {
+            val node = s.call("DOM.describeNode", buildJsonObject { put("objectId", objectId) })["node"] as? JsonObject
+            return node?.str("frameId")
+        }
+        finally {
+            s.send("Runtime.releaseObject", buildJsonObject { put("objectId", objectId) })
+        }
+    }
+
+    /**
+     * The ref prefix of a frame. Frames that are gone give up their prefix, so numbering starts again at f1 on a
+     * new page; a stale ref then names a different frame, where it is not found, as refs on the top page are.
+     */
+    private fun prefixFor(frameId: String): String = synchronized(framePrefixes) {
+        framePrefixes[frameId]?.let { return it }
+        framePrefixes.entries.removeIf { (id, prefix) -> (events.contextOf(id) == null).also { gone -> if (gone) prefixFrames.remove(prefix) } }
+        val prefix = generateSequence(1) { it + 1 }.map { "f$it" }.first { it !in prefixFrames }
+        framePrefixes[frameId] = prefix
+        prefixFrames[prefix] = frameId
+        prefix
+    }
+
+    /** Where a ref lives: the JavaScript context of its frame (null for the top page) and the frame's id. */
+    private data class RefFrame(val contextId: Int?, val frameId: String?)
+
+    private fun frameOf(ref: String): RefFrame {
+        val prefix = FRAME_REF.find(ref.trim())?.groupValues?.get(1) ?: return RefFrame(null, null)
+        val frameId = synchronized(framePrefixes) { prefixFrames[prefix] }
+            ?: throw CdpException("Element ref \"$ref\" not found. Take a new browser_snapshot.")
+        val contextId = events.contextOf(frameId)
+            ?: throw CdpException("The frame of ref \"$ref\" is gone or has reloaded. Take a new browser_snapshot.")
+        return RefFrame(contextId, frameId)
+    }
+
+    /**
+     * The top-left corner of a frame's content box in the top page's viewport, to turn points the frame's own
+     * scripts measure into points for the mouse. Zero for the top page.
+     */
+    private suspend fun frameOffset(frame: RefFrame): Pair<Double, Double> {
+        val frameId = frame.frameId ?: return 0.0 to 0.0
+        val s = session()
+        val owner = s.call("DOM.getFrameOwner", buildJsonObject { put("frameId", frameId) })
+        val backendNodeId = owner["backendNodeId"]?.jsonPrimitive?.intOrNull
+            ?: throw CdpException("Could not find the iframe element of frame $frameId")
+        val model = s.call("DOM.getBoxModel", buildJsonObject { put("backendNodeId", backendNodeId) })["model"] as? JsonObject
+            ?: throw CdpException("The iframe has no layout box (it may be hidden)")
+        val content = model["content"] as? JsonArray ?: throw CdpException("The iframe has no layout box")
+        return content[0].jsonPrimitive.doubleOrNull!! to content[1].jsonPrimitive.doubleOrNull!!
+    }
+
+    /**
+     * Runs a page helper for [ref] in the ref's own frame and moves the points it returns (x, y, and the same
+     * inside from and to) from the frame's viewport to the top page's.
+     */
+    private suspend fun locate(ref: String, script: String): JsonObject {
+        val frame = frameOf(ref)
+        val result = evaluateValue(script, contextId = frame.contextId, briefErrors = true) as? JsonObject
+            ?: throw CdpException("Could not locate $ref")
+        if (frame.frameId == null) return result
+        val (ox, oy) = frameOffset(frame)
+        fun shift(o: JsonObject): JsonObject = JsonObject(o.mapValues { (k, v) ->
+            when {
+                k == "x" -> JsonPrimitive((v.jsonPrimitive.doubleOrNull ?: 0.0) + ox)
+                k == "y" -> JsonPrimitive((v.jsonPrimitive.doubleOrNull ?: 0.0) + oy)
+                v is JsonObject && (k == "from" || k == "to") -> shift(v)
+                else -> v
+            }
+        })
+        return shift(result)
     }
 
     suspend fun click(ref: String, doubleClick: Boolean): String {
         status("click $ref")
-        val point = evaluateValue(PageScripts.point(ref), briefErrors = true) as? JsonObject ?: throw CdpException("Could not locate $ref")
+        val point = locate(ref, PageScripts.point(ref))
         val x = point["x"]!!.jsonPrimitive.doubleOrNull ?: 0.0
         val y = point["y"]!!.jsonPrimitive.doubleOrNull ?: 0.0
         mouseClick(x, y, if (doubleClick) 2 else 1)
@@ -493,8 +621,10 @@ class AgentBrowserService(private val project: Project) : Disposable {
     suspend fun drag(fromRef: String, toRef: String): String {
         status("drag $fromRef to $toRef")
         val s = session()
-        val points = evaluateValue(PageScripts.dragPoints(fromRef, toRef), briefErrors = true) as? JsonObject
-            ?: throw CdpException("Could not locate $fromRef or $toRef")
+        if (frameOf(fromRef) != frameOf(toRef)) {
+            throw CdpException("$fromRef and $toRef are in different frames; a drag must start and end in the same frame.")
+        }
+        val points = locate(fromRef, PageScripts.dragPoints(fromRef, toRef))
         val from = points["from"] as JsonObject
         val to = points["to"] as JsonObject
         val x0 = from["x"]!!.jsonPrimitive.doubleOrNull ?: 0.0
@@ -565,8 +695,10 @@ class AgentBrowserService(private val project: Project) : Disposable {
         if (amount != null && amount <= 0) throw CdpException("amount must be a positive number of pixels.")
         status("scroll ${ref ?: "page"} $dir")
         val s = session()
-        val point = evaluateValue(PageScripts.scrollPoint(ref), briefErrors = true) as? JsonObject
-            ?: throw CdpException("Could not find what to scroll")
+        val frame = ref?.let { frameOf(it) } ?: RefFrame(null, null)
+        val point = if (ref != null) locate(ref, PageScripts.scrollPoint(ref))
+            else evaluateValue(PageScripts.scrollPoint(null), briefErrors = true) as? JsonObject
+                ?: throw CdpException("Could not find what to scroll")
         fun JsonObject.num(key: String) = this[key]?.jsonPrimitive?.doubleOrNull ?: 0.0
         val top0 = point.num("top"); val left0 = point.num("left")
         val maxTop = point.num("maxTop"); val maxLeft = point.num("maxLeft")
@@ -594,7 +726,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
         val deadline = System.currentTimeMillis() + 2_000
         while (System.currentTimeMillis() < deadline) {
             delay(100)
-            state = evaluateValue(PageScripts.scrollState(ref), briefErrors = true) as? JsonObject ?: break
+            state = evaluateValue(PageScripts.scrollState(ref), contextId = frame.contextId, briefErrors = true) as? JsonObject ?: break
             val now = state.num("top") to state.num("left")
             if (now == last) break
             last = now
@@ -606,10 +738,11 @@ class AgentBrowserService(private val project: Project) : Disposable {
         val moved = if (vertical) top - top0 else left - left0
         val pos = if (vertical) top else left
         val max = if (vertical) newMaxTop else newMaxLeft
-        val target = point.str("target")
+        val inFrame = frame.frameId != null
+        val target = point.str("target").let { if (inFrame && it == "the page") "the iframe's page" else it }
         return buildString {
             if (ref != null && point.str("target") == "the page") {
-                append("$ref is not inside a scroll box, so the page was scrolled.\n")
+                append("$ref is not inside a scroll box, so ${if (inFrame) "the iframe's own page" else "the page"} was scrolled.\n")
             }
             val axis = if (vertical) "" else " horizontally"
             if (moved != 0.0) {
@@ -643,11 +776,11 @@ class AgentBrowserService(private val project: Project) : Disposable {
 
     suspend fun type(ref: String, text: String, submit: Boolean, clear: Boolean): String {
         status("type into $ref")
-        val point = evaluateValue(PageScripts.point(ref), briefErrors = true) as? JsonObject ?: throw CdpException("Could not locate $ref")
+        val point = locate(ref, PageScripts.point(ref))
         mouseClick(point["x"]!!.jsonPrimitive.doubleOrNull ?: 0.0, point["y"]!!.jsonPrimitive.doubleOrNull ?: 0.0, 1)
         val s = session()
         if (clear) {
-            evaluateValue(PageScripts.selectAll(ref), briefErrors = true)
+            evaluateValue(PageScripts.selectAll(ref), contextId = frameOf(ref).contextId, briefErrors = true)
             if (text.isEmpty()) pressKeyInternal("Backspace")
         }
         if (text.isNotEmpty()) s.call("Input.insertText", buildJsonObject { put("text", text) })
@@ -661,7 +794,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
 
     suspend fun selectOption(ref: String, values: List<String>): String {
         status("select in $ref")
-        val selected = evaluateValue(PageScripts.selectOption(ref, values), briefErrors = true)
+        val selected = evaluateValue(PageScripts.selectOption(ref, values), contextId = frameOf(ref).contextId, briefErrors = true)
         return "Selected $selected in [ref=$ref]"
     }
 
@@ -691,8 +824,23 @@ class AgentBrowserService(private val project: Project) : Disposable {
         val s = session()
         if (ref != null && fullPage) throw CdpException("Give either ref or fullPage, not both.")
         syncCanvas()
-        val box = ref?.let {
-            evaluateValue(PageScripts.rect(it), briefErrors = true) as? JsonObject ?: throw CdpException("Could not locate $it")
+        val box = ref?.let { r ->
+            val frame = frameOf(r)
+            val rect = evaluateValue(PageScripts.rect(r), contextId = frame.contextId, briefErrors = true) as? JsonObject
+                ?: throw CdpException("Could not locate $r")
+            if (frame.frameId == null) rect
+            else {
+                // The clip is in the top page's document coordinates: the frame's viewport point, moved by where the
+                // frame sits in the top viewport, plus how far the top page is scrolled.
+                val (ox, oy) = frameOffset(frame)
+                val scroll = evaluateValue("[scrollX, scrollY]") as? JsonArray
+                val sx = scroll?.getOrNull(0)?.jsonPrimitive?.doubleOrNull ?: 0.0
+                val sy = scroll?.getOrNull(1)?.jsonPrimitive?.doubleOrNull ?: 0.0
+                JsonObject(rect + mapOf(
+                    "x" to JsonPrimitive((rect["vx"]?.jsonPrimitive?.doubleOrNull ?: 0.0) + ox + sx),
+                    "y" to JsonPrimitive((rect["vy"]?.jsonPrimitive?.doubleOrNull ?: 0.0) + oy + sy),
+                ))
+            }
         }
         val params = buildJsonObject {
             put("format", "png")
@@ -801,16 +949,19 @@ class AgentBrowserService(private val project: Project) : Disposable {
         }
         val timeoutMs = ((seconds ?: 10.0) * 1000).toLong()
         val remainingMs = (deadline - System.currentTimeMillis()).coerceAtLeast(1)
-        val check = buildString {
-            append("(() => { const t = document.body ? document.body.innerText : ''; return ")
-            val parts = mutableListOf<String>()
-            text?.let { parts += "t.includes(${PageScripts.js(it)})" }
-            textGone?.let { parts += "!t.includes(${PageScripts.js(it)})" }
-            append(parts.joinToString(" && ")).append("; })()")
+        // The text may be in the top page or in any iframe it can reach.
+        suspend fun conditionMet(): Boolean {
+            // The top page first (its context is among the others too; a repeat does no harm).
+            val texts = mutableListOf(evaluateValue(PAGE_TEXT).asText())
+            for (contextId in events.allContexts()) {
+                texts += runCatching { evaluateValue(PAGE_TEXT, contextId = contextId, timeoutMs = 2_000).asText() }.getOrDefault("")
+            }
+            val all = texts.joinToString("\n")
+            return (text == null || all.contains(text)) && (textGone == null || !all.contains(textGone))
         }
         try {
             withTimeout(remainingMs) {
-                while (evaluateValue(check)?.jsonPrimitive?.contentOrNull != "true") delay(200)
+                while (!conditionMet()) delay(200)
             }
         }
         catch (_: TimeoutCancellationException) {
@@ -858,9 +1009,11 @@ class AgentBrowserService(private val project: Project) : Disposable {
         expression: String,
         timeoutMs: Long = 15_000,
         briefErrors: Boolean = false,
+        contextId: Int? = null,
     ): JsonElement? {
         val result = session().call("Runtime.evaluate", timeoutMs = timeoutMs, params = buildJsonObject {
             put("expression", expression)
+            contextId?.let { put("contextId", it) }
             put("returnByValue", true)
             put("awaitPromise", true)
             put("userGesture", true)
@@ -1060,9 +1213,12 @@ class AgentBrowserService(private val project: Project) : Disposable {
                         }
                     }
                 }
+                // The edit runs in the frame that has the focus, which may be an iframe.
+                val editContext = if (editCommand != null) focusedContext() else null
                 if (editCommand != null) {
                     // Remember the key's keydown event to see whether the page called preventDefault() on it.
-                    evaluateValue("addEventListener('keydown', e => { window.__agentBrowserKey = e }, {capture: true, once: true})")
+                    evaluateValue("addEventListener('keydown', e => { window.__agentBrowserKey = e }, {capture: true, once: true})",
+                        contextId = editContext)
                 }
                 s.call("Input.dispatchKeyEvent", event(if (text != null) "keyDown" else "rawKeyDown"))
                 s.call("Input.dispatchKeyEvent", event("keyUp"))
@@ -1070,7 +1226,7 @@ class AgentBrowserService(private val project: Project) : Disposable {
                     evaluateValue("""(() => {
                         const e = window.__agentBrowserKey; delete window.__agentBrowserKey;
                         return !!e && !e.defaultPrevented && document.execCommand('$editCommand');
-                    })()""")
+                    })()""", contextId = editContext)
                 }
             }
         }
@@ -1080,6 +1236,21 @@ class AgentBrowserService(private val project: Project) : Disposable {
                 runCatching { modifierEvent(m, false) }
             }
         }
+    }
+
+    /**
+     * The JavaScript context of the frame whose document holds the keyboard focus (the innermost one when an iframe
+     * is focused), or null for the top page.
+     */
+    private suspend fun focusedContext(): Int? {
+        for (contextId in events.allContexts()) {
+            val focused = runCatching {
+                evaluateValue("document.hasFocus() && !/^I?FRAME$/.test(document.activeElement?.tagName || '')",
+                    contextId = contextId, timeoutMs = 2_000)?.jsonPrimitive?.contentOrNull
+            }.getOrNull()
+            if (focused == "true") return contextId
+        }
+        return null
     }
 
     /** A single typed character: its key code, physical key and whether it needs Shift on a US keyboard. */
@@ -1166,6 +1337,14 @@ class AgentBrowserService(private val project: Project) : Disposable {
         private const val MIN_SIZE = 200
         private const val MAX_WIDTH = 3840
         private const val MAX_HEIGHT = 4320
+
+        /** The marker the page script puts on an iframe line, with the iframe's index. */
+        private val FRAME_SLOT = Regex(""" \[frame-slot=(\d+)]""")
+
+        /** A ref inside an iframe: the frame's prefix (f2) and the element (e5). */
+        private val FRAME_REF = Regex("""^(f\d+)e\d+$""")
+        private const val MAX_FRAME_DEPTH = 5
+        private const val PAGE_TEXT = "document.body ? document.body.innerText : ''"
 
         private val PRESETS = linkedMapOf(
             "mobile" to Viewport(375, 812, mobile = true),

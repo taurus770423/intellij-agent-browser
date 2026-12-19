@@ -84,14 +84,14 @@ Claude Code ──MCP──▶ IntelliJ 內建 MCP Server ──▶ BrowserTools
 | `browser_navigate_back` / `browser_reload` | 上一頁 / 重新整理（`ignoreCache: true` 略過快取，等同 Ctrl+F5） |
 | `browser_resize` | 調整 viewport 寬高（mobile / tablet / laptop / desktop 預設或指定寬度），檢查 RWD；會警告水平溢出與缺少 viewport meta。比工具視窗大時，面板會出現捲軸，截圖仍是完整尺寸 |
 | `browser_emulate_media` | 模擬 `prefers-color-scheme`（light / dark）、`prefers-reduced-motion`（reduce）與 print 媒體；未指定時使用設定中的預設配色（淺色） |
-| `browser_snapshot` | 頁面文字大綱（含 `[ref=eN]`），讀頁面優先用這個 |
+| `browser_snapshot` | 頁面文字大綱（含 `[ref=eN]`），讀頁面優先用這個；iframe 內容（含跨來源、巢狀）列在 `iframe` 那行底下，ref 形如 `f1e3`，其他工具照常使用 |
 | `browser_click` / `browser_hover` / `browser_type` / `browser_select_option` / `browser_press_key` | 互動（真實滑鼠/鍵盤事件；hover 會觸發 `:hover` 樣式與 tooltip；按鍵支援 `Shift+Tab`、`Control+A` 等組合鍵，複製/剪下/貼上會被拒絕以保護剪貼簿） |
 | `browser_drag` | 用真實滑鼠把一個元素拖到另一個元素上；支援 HTML5 拖放（snapshot 中標示 `[draggable]`、`[drop target]`）與以滑鼠/pointer 事件實作的拖曳（排序清單等） |
 | `browser_scroll` | 用真實滑鼠滾輪捲動頁面或捲動區塊（snapshot 中標示 `[scrollable]`），可往上下左右或到頂/到底；會回報位置、剩餘距離，以及頁面是否開始載入更多（無限捲動） |
 | `browser_handle_dialog` | 設定下一個 alert / confirm / prompt 要接受或取消（可填 prompt 文字） |
-| `browser_evaluate` | 在頁面執行 JS 並回傳 JSON；可在設定中停用 |
+| `browser_evaluate` | 在頁面執行 JS 並回傳 JSON（只在最上層頁面，不進 iframe）；可在設定中停用 |
 | `browser_take_screenshot` | 截圖存成 PNG（可視範圍、整頁，或用 `ref` 只截單一元素），回傳路徑讓 agent 讀檔查看；整頁截圖會暫時把視窗拉高，有延遲載入或無限捲動的頁面可能因此多載入內容，結果會註明 |
-| `browser_wait_for` | 等文字出現/消失、等網路閒置（`networkIdle`，500ms 內沒有請求）或等幾秒 |
+| `browser_wait_for` | 等文字出現/消失（含 iframe 內的文字）、等網路閒置（`networkIdle`，500ms 內沒有請求）或等幾秒 |
 | `browser_console_messages` | console、未捕捉例外、瀏覽器 log |
 | `browser_network_requests` | 自上次 navigate 或 reload 以來的請求與狀態碼 |
 

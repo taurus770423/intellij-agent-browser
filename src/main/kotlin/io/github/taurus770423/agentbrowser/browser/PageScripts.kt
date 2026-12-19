@@ -13,6 +13,10 @@ if (!window.__agentBrowser) {
   window.__agentBrowser = (() => {
     const refs = new Map();
     let counter = 0;
+    // Refs inside an iframe start with the frame's prefix (f2e5), so the agent can tell which frame they are in.
+    let prefix = '';
+    // The iframes met by the last snapshot, so the caller can look inside each one.
+    let frames = [];
     const INTERACTIVE_ROLES = new Set(['button','link','checkbox','radio','switch','tab','menuitem','menuitemcheckbox',
       'menuitemradio','option','textbox','searchbox','combobox','slider','spinbutton','treeitem']);
     const LANDMARKS = {HEADER:'banner', NAV:'navigation', MAIN:'main', FOOTER:'contentinfo', ASIDE:'complementary',
@@ -114,7 +118,7 @@ if (!window.__agentBrowser) {
 
     function refFor(el) {
       if (!el.__agentRef) {
-        el.__agentRef = 'e' + (++counter);
+        el.__agentRef = prefix + 'e' + (++counter);
       }
       refs.set(el.__agentRef, el);
       return el.__agentRef;
@@ -126,7 +130,9 @@ if (!window.__agentBrowser) {
       return clean(text, 200);
     }
 
-    function snapshot(maxLines) {
+    function snapshot(maxLines, framePrefix) {
+      prefix = framePrefix || '';
+      frames = [];
       const lines = [];
       let truncated = false;
       let hiddenRefs = 0;
@@ -141,6 +147,13 @@ if (!window.__agentBrowser) {
         if (SKIP.has(el.tagName.toUpperCase())) return;
         if (el.getAttribute('aria-hidden') === 'true') return;
         if (!visible(el)) return;
+        // An iframe gets a ref of its own and a marker; the caller walks the frame's document and puts it under here.
+        if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+          const n = ariaName(el) || clean(el.getAttribute('title')) || clean(el.getAttribute('name'));
+          frames.push(el);
+          emit(depth, 'iframe' + (n ? ' "' + n.replace(/"/g, '\\"') + '"' : '') + ' [ref=' + refFor(el) + '] [frame-slot=' + (frames.length - 1) + ']');
+          return;
+        }
         const r = role(el);
         const isInteractive = interactive(el, r);
         let childDepth = depth;
@@ -191,12 +204,10 @@ if (!window.__agentBrowser) {
 
       refs.clear();
       walk(document.body || document.documentElement, 0);
-      if (truncated) {
-        lines.push('… (truncated at ' + maxLines + ' lines' +
-          (hiddenRefs ? '; ' + hiddenRefs + ' more interactive elements not shown: raise maxLines to see them' : '') + ')');
-      }
-      return lines.join('\n');
+      return {lines, truncated, hidden: hiddenRefs};
     }
+
+    function frameSlot(i) { return frames[i]; }
 
     function resolve(ref) {
       const el = refs.get(ref);
@@ -253,7 +264,11 @@ if (!window.__agentBrowser) {
         while (box && box !== document.body && !scrollable(box)) box = box.parentElement;
         if (!box || box === document.body) box = null;
       }
-      const inner = el => { for (let e = el; e && e !== document.body; e = e.parentElement) if (scrollable(e)) return e; return null; };
+      // An iframe also catches the wheel (it scrolls its own document), so the page point must avoid one.
+      const inner = el => {
+        for (let e = el; e && e !== document.body; e = e.parentElement) if (scrollable(e) || e.tagName === 'IFRAME' || e.tagName === 'FRAME') return e;
+        return null;
+      };
       let x, y;
       if (box) {
         box.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
@@ -292,7 +307,7 @@ if (!window.__agentBrowser) {
       const el = resolve(ref);
       el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
       const r = el.getBoundingClientRect();
-      return {x: r.left + window.scrollX, y: r.top + window.scrollY, width: r.width, height: r.height, target: describe(el)};
+      return {x: r.left + window.scrollX, y: r.top + window.scrollY, vx: r.left, vy: r.top, width: r.width, height: r.height, target: describe(el)};
     }
 
     function selectAll(ref) {
@@ -319,14 +334,17 @@ if (!window.__agentBrowser) {
       return matched;
     }
 
-    return {snapshot, resolve, point, dragPoints, scrollPoint, scrollStateOf, rect, selectAll, selectOption, describe};
+    return {snapshot, frameSlot, resolve, point, dragPoints, scrollPoint, scrollStateOf, rect, selectAll, selectOption, describe};
   })();
 }
 """.trimIndent()
 
     private fun call(expression: String) = "(() => {\n$HELPERS\nreturn $expression;\n})()"
 
-    fun snapshot(maxLines: Int) = call("window.__agentBrowser.snapshot($maxLines)")
+    fun snapshot(maxLines: Int, prefix: String = "") = call("window.__agentBrowser.snapshot($maxLines, ${js(prefix)})")
+
+    /** The iframe element behind a `[frame-slot=N]` marker of the last snapshot in this frame. */
+    fun frameSlot(slot: Int) = call("window.__agentBrowser.frameSlot($slot)")
 
     fun point(ref: String) = call("window.__agentBrowser.point(${js(ref)})")
 
