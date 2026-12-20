@@ -43,8 +43,15 @@ class BrowserToolset : McpToolset {
     @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.TRUE)
     @McpDescription("""
         |Opens a URL in the IDE's Agent Browser tool window (embedded Chromium) and waits for the page to load.
-        |Use it to check the front end you are developing, e.g. http://localhost:5173.
-        |Returns the final URL and page title. Follow with browser_snapshot to read the page.
+        |Use it to check the front end you are developing, e.g. http://localhost:5173, after changing UI code,
+        |instead of asking the user to look. Returns the final URL, page title and HTTP status (4xx/5xx: wrong
+        |route or server not running).
+        |Verification loop: browser_snapshot to read the page and get refs; act with browser_click, browser_type and
+        |the others; take a new snapshot after the page changes; browser_wait_for instead of fixed delays; check
+        |browser_console_messages (level warning) and browser_network_requests (onlyFailed); screenshots for visual
+        |changes; browser_resize and browser_emulate_media (dark) for responsive and theme changes; fix, reload, repeat.
+        |Always pass projectPath (the project root) so the IDE uses that project's browser. Each call must finish
+        |within about 30 seconds.
     """)
     suspend fun browser_navigate(
         @McpDescription("The URL to open. A bare host such as localhost:3000 is treated as http://.")
@@ -283,6 +290,7 @@ class BrowserToolset : McpToolset {
     @McpDescription("""
         |Waits until text appears and/or disappears on the page (iframes included), until the network is idle (no requests for 500ms,
         |e.g. after an SPA loads its data), or for a number of seconds if nothing else is given.
+        |Prefer waiting for text or networkIdle to guessing a delay, e.g. before a screenshot of a page that loads data.
     """)
     suspend fun browser_wait_for(
         @McpDescription("Text to wait for.")
