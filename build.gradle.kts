@@ -58,4 +58,19 @@ intellijPlatform {
             untilBuild = provider { null }
         }
     }
+
+    // Signing and JetBrains Marketplace upload for `./gradlew publishPlugin`, read from environment
+    // variables (GitHub Actions secrets on CI). Without them signPlugin and publishPlugin cannot run,
+    // but buildPlugin and runIde work as before.
+    // CERTIFICATE_CHAIN and PRIVATE_KEY are PEM text; PUBLISH_TOKEN comes from plugins.jetbrains.com → My Tokens.
+    signing {
+        certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN")
+        privateKey = providers.environmentVariable("PRIVATE_KEY")
+        password = providers.environmentVariable("PRIVATE_KEY_PASSWORD")
+    }
+    publishing {
+        token = providers.environmentVariable("PUBLISH_TOKEN")
+        // PUBLISH_CHANNEL (e.g. eap) publishes to a pre-release channel; unset means the default channel.
+        channels = providers.environmentVariable("PUBLISH_CHANNEL").map { listOf(it) }.orElse(listOf("default"))
+    }
 }

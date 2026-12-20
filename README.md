@@ -154,6 +154,35 @@ GitHub Actions（[`.github/workflows/build.yml`](.github/workflows/build.yml)）
 Release 說明由 [`.github/release-notes.md`](.github/release-notes.md) 的安裝步驟，加上 GitHub 自動產生的變更清單組成。
 CI 上沒有本機的 IntelliJ，會改為下載 `gradle.properties` 中 `platformVersion` 指定的版本來建置。
 
+### 發佈到 JetBrains Marketplace
+
+GitHub Release 建立後，`marketplace` job 會執行 `./gradlew publishPlugin`，把簽章後的外掛上傳到 JetBrains Marketplace。
+沒有設定 `PUBLISH_TOKEN` secret 時會跳過這一步，所以不影響只發 GitHub Release 的流程。
+
+一次性設定：
+
+1. 第一個版本要手動上傳：登入 [plugins.jetbrains.com](https://plugins.jetbrains.com)，按 **Upload plugin** 上傳 zip，
+   等審核通過。之後的版本才能用 `publishPlugin` 更新。
+2. 在 Marketplace 個人頁的 **My Tokens** 建立 token。
+3. 產生簽章用的私鑰與憑證（在 Git Bash 執行；私鑰密碼自訂）：
+   ```bash
+   openssl genpkey -aes-256-cbc -algorithm RSA -out private.pem -pkeyopt rsa_keygen_bits:4096
+   openssl req -key private.pem -new -x509 -days 3650 -subj "//CN=Agent Browser" -config /dev/null -out chain.crt
+   ```
+   （`-config /dev/null` 是因為 Git Bash 內建 openssl 的預設設定會讓這一步失敗；`//CN` 避免 Git Bash 把它當成路徑。）
+4. 在 GitHub repo 的 **Settings → Secrets and variables → Actions** 新增：
+   | Secret | 內容 |
+   |---|---|
+   | `PUBLISH_TOKEN` | 第 2 步的 token |
+   | `CERTIFICATE_CHAIN` | `chain.crt` 的完整內容 |
+   | `PRIVATE_KEY` | `private.pem` 的完整內容 |
+   | `PRIVATE_KEY_PASSWORD` | 私鑰密碼 |
+
+   私鑰不要 commit 進 repo，另外妥善保存。
+
+在本機簽章或發佈時，把同名的環境變數設好再執行 `./gradlew signPlugin` 或 `./gradlew publishPlugin` 即可；
+設定 `PUBLISH_CHANNEL=eap` 可以發佈到預覽頻道。
+
 ### 工具清單與路由模式
 
 2026.3 的 MCP Server 預設用 *via router* 模式，一般工具只能透過 `execute_tool` 呼叫。
