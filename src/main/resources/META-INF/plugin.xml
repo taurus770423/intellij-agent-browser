@@ -22,6 +22,8 @@
                                  id="io.github.taurus770423.agentbrowser.settings"
                                  displayName="Agent Browser"
                                  instance="io.github.taurus770423.agentbrowser.settings.AgentBrowserConfigurable"/>
+        <notificationGroup id="Agent Browser" displayType="BALLOON"/>
+        <postStartupActivity implementation="io.github.taurus770423.agentbrowser.skill.SkillPromptActivity"/>
     </extensions>
 
     <extensions defaultExtensionNs="com.intellij.mcpServer">

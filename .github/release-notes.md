@@ -12,7 +12,7 @@
 2. IntelliJ → **Settings → Plugins → ⚙ → Install Plugin from Disk…** 選這個 zip，然後用 **File → Exit** 完整重啟 IDE
 3. **Settings → Tools → MCP Server**：勾選 **Enable MCP Server**，並對 Claude Code 按 **Auto-Configure**
 4. 在 IntelliJ 終端機開新的 `claude`，用 `/mcp` 確認有 `browser_navigate` 等工具
-5. （建議）安裝 skill：
+5. （建議）安裝 skill：開專案時外掛會詢問，或到 **Settings → Tools → Agent Browser** 按 **Install Skill**；也可以手動安裝：
    ```powershell
    New-Item -ItemType Directory -Force "$HOME\.claude\skills\agent-browser" | Out-Null; Invoke-WebRequest "https://raw.githubusercontent.com/taurus770423/intellij-agent-browser/{{TAG}}/skills/agent-browser/SKILL.md" -OutFile "$HOME\.claude\skills\agent-browser\SKILL.md"
    ```

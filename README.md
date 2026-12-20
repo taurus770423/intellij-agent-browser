@@ -40,7 +40,12 @@ gh release download --repo taurus770423/intellij-agent-browser --pattern "agent-
 
 ### 4. 安裝 skill（建議）
 
-讓 Claude Code 在改完前端程式後主動用 Agent Browser 驗證（說明見[下方](#讓-agent-主動使用skill)）：
+讓 Claude Code 在改完前端程式後主動用 Agent Browser 驗證（說明見[下方](#讓-agent-主動使用skill)）。
+
+外掛內建這份 skill：偵測到 `~/.claude` 時，開專案會跳出通知詢問是否安裝；也可以隨時到
+**Settings → Tools → Agent Browser → Claude Code Skill** 按 **Install Skill**。之後外掛更新帶來新版 skill 時會再詢問。
+
+或手動安裝：
 
 ```powershell
 New-Item -ItemType Directory -Force "$HOME\.claude\skills\agent-browser" | Out-Null; Invoke-WebRequest "https://raw.githubusercontent.com/taurus770423/intellij-agent-browser/master/skills/agent-browser/SKILL.md" -OutFile "$HOME\.claude\skills\agent-browser\SKILL.md"
@@ -172,7 +177,12 @@ MCP Server 的 HTTP 端點是 `http://127.0.0.1:<port>/stream`（port 見 Settin
 告訴它「什麼時候該用、怎麼驗證」（改完 UI → 開頁面 → snapshot → 操作 → 查 console / network → 截圖）。
 Claude Code 會依 skill 的 description 在前端相關工作時自動載入。
 
-安裝給所有專案用：
+外掛會把它安裝到 `~/.claude/skills/agent-browser/SKILL.md`（有設 `CLAUDE_CONFIG_DIR` 時改用該目錄）。
+如果你改過那份檔案，更新前會先備份成 `SKILL.md.bak`。
+
+就算沒裝 skill，工具描述（`browser_navigate`）裡也有精簡版的驗證流程。
+
+手動安裝給所有專案用：
 
 ```powershell
 New-Item -ItemType Directory -Force "$HOME\.claude\skills\agent-browser" | Out-Null; Copy-Item skills\agent-browser\SKILL.md "$HOME\.claude\skills\agent-browser\"

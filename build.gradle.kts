@@ -36,6 +36,14 @@ dependencies {
     }
 }
 
+// Bundle the agent skill so the plugin can install it (Settings | Tools | Agent Browser, or the startup prompt).
+// skills/agent-browser/SKILL.md stays the single copy: the README links to it too.
+tasks.processResources {
+    from("skills/agent-browser/SKILL.md") {
+        into("skill/agent-browser")
+    }
+}
+
 tasks.runIde {
     // Open the demo folder as a project so the MCP tools have a project to work in.
     args(layout.projectDirectory.dir("demo").asFile.absolutePath)
